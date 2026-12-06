@@ -4,6 +4,7 @@
 // Links render top to bottom. The one with `featured: true` becomes the big
 // orange card on top; the rest fill the two-column grid below it.
 // `icon` is one of: heart, users, music, twitch, play, mail  (see ICONS in app.js)
+// or a brand logo: discord, tiktok, twitch, youtube  (see BRANDS in app.js)
 // A link with `copy: "text"` (instead of `url`) isn't a link at all: the card
 // shows that text and copies it to the clipboard when clicked.
 // A link whose url is still "#" (or that has `soon: true`) shows as a dimmed
@@ -25,7 +26,7 @@ window.PORTAL_CONFIG = {
       title: "Discord",
       desc: "คอมมูนิตี้ · แจ้งเตือนก่อนไลฟ์",
       url: "https://discord.gg/gebzqTRZ7",
-      icon: "users",
+      icon: "discord",
       tileBg: "#2B2244",
       tileFg: "#A7AEFF",
     },
@@ -33,7 +34,7 @@ window.PORTAL_CONFIG = {
       title: "TikTok Live",
       desc: "ไลฟ์สด · มาพูดคุยกันได้",
       url: "https://www.tiktok.com/@esahp.law",
-      icon: "music",
+      icon: "tiktok",
       tileBg: "#1E2A2E",
       tileFg: "#6FE7F0",
     },
@@ -49,8 +50,7 @@ window.PORTAL_CONFIG = {
       title: "YouTube",
       desc: "คลิป · ไฮไลต์ย้อนหลัง",
       url: "https://www.youtube.com/@Esahplaw",
-      soon: true, // remove this line to open the card
-      icon: "play",
+      icon: "youtube",
       tileBg: "#3A1A1A",
       tileFg: "#FF8A8A",
     },

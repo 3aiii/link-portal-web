@@ -18,6 +18,14 @@
     play: '<rect x="2" y="5" width="20" height="14" rx="4"></rect><path d="M10 9l5 3-5 3z" fill="currentColor"></path>',
     mail: '<rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M3 7l9 6 9-6"></path>',
   };
+  // Brand logos (Simple Icons, 24x24 viewBox) -- solid shapes, drawn filled
+  // instead of stroked. See tileIcon below.
+  const BRANDS = {
+    discord: '<path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"></path>',
+    tiktok: '<path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z"></path>',
+    twitch: '<path d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"></path>',
+    youtube: '<path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"></path>',
+  };
   const ARROW = '<path d="M7 17L17 7M8 7h9v9"></path>';
   const LOCK = '<rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path>';
   const COPY = '<rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15V6a2 2 0 0 1 2-2h9"></path>';
@@ -27,6 +35,34 @@
   const svg = (size, inner, attrs, fill = "none") =>
     `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" ` +
     `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${attrs || ""}>${inner}</svg>`;
+
+  // Icon for a grid card's tile: brand logos filled (a touch smaller, since
+  // they run edge to edge of the viewBox), everything else stroked.
+  const tileIcon = (name) =>
+    BRANDS[name]
+      ? svg(22, BRANDS[name], 'stroke-width="0"', "currentColor")
+      : svg(24, ICONS[name] || ICONS.mail, 'stroke-width="2"');
+
+  // The oversized logo cropped off a card's bottom-right corner.
+  const markIcon = (name) =>
+    `<span class="mark" aria-hidden="true">` +
+    (BRANDS[name]
+      ? svg(120, BRANDS[name], 'stroke-width="0"', "currentColor")
+      : svg(120, ICONS[name] || ICONS.mail, 'stroke-width="1.4"')) +
+    `</span>`;
+
+  // What the card shows as its address: `handle` from config if given, else
+  // the @name in the URL (TikTok, YouTube) or host + path (twitch.tv/0_phase).
+  function handleOf(link) {
+    if (link.handle) return link.handle;
+    try {
+      const u = new URL(link.url);
+      const at = u.pathname.split("/").find((p) => p.startsWith("@"));
+      return at || (u.hostname.replace(/^www\./, "") + u.pathname).replace(/\/$/, "");
+    } catch {
+      return "";
+    }
+  }
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -39,10 +75,11 @@
 
   function featuredCard(link, delay) {
     return (
-      `<a class="cd cd-featured in shine" ${linkAttrs(link.url)} style="animation-delay:${delay}s">` +
+      `<a class="cd cd-featured in" ${linkAttrs(link.url)} style="animation-delay:${delay}s">` +
+      markIcon(link.icon || "heart") +
       `<div class="tile" style="color:${accent}">${svg(28, ICONS[link.icon] || ICONS.heart, 'class="heart" stroke-width="1.5"', "currentColor")}</div>` +
       `<div class="text"><span class="title">${esc(link.title)}</span><span class="desc">${esc(link.desc)}</span></div>` +
-      svg(22, ARROW, 'class="arr" stroke-width="2.2"') +
+      `<span class="handle">${esc(handleOf(link))}${svg(16, ARROW, 'class="arr" stroke-width="2.4"')}</span>` +
       `</a>`
     );
   }
@@ -57,7 +94,7 @@
       `<div class="cd cd-small cd-soon in" role="link" aria-disabled="true" tabindex="0" ` +
       `title="ยังไม่เปิดให้บริการ" style="animation-delay:${delay}s">` +
       `<div class="top">` +
-      `<div class="tile" style="background:${esc(link.tileBg || "#3A2614")};color:${esc(fg)}">${svg(24, ICONS[link.icon] || ICONS.mail, 'stroke-width="2"')}</div>` +
+      `<div class="tile" style="background:${esc(link.tileBg || "#3A2614")};color:${esc(fg)}">${tileIcon(link.icon)}</div>` +
       `<span class="soon-badge">${svg(11, LOCK, 'stroke-width="2.4"')}เร็วๆ นี้</span>` +
       `</div>` +
       `<div class="text"><span class="title">${esc(link.title)}</span>` +
@@ -72,17 +109,23 @@
     const isCopy = Boolean(link.copy);
     // A copy card is a <button>: it does something on the page rather than
     // going anywhere, and shows the text itself in place of a description.
+    // --brand drives the card's hover border, hard shadow and corner logo.
+    const style = `animation-delay:${delay}s;--brand:${esc(fg)};--brand-bg:${esc(link.tileBg || "#3A2614")}`;
     const open = isCopy
-      ? `<button type="button" class="cd cd-small cd-copy in" data-copy="${esc(link.copy)}" style="animation-delay:${delay}s">`
-      : `<a class="cd cd-small in" ${linkAttrs(link.url)} style="animation-delay:${delay}s">`;
+      ? `<button type="button" class="cd cd-small cd-copy in" data-copy="${esc(link.copy)}" style="${style}">`
+      : `<a class="cd cd-small in" ${linkAttrs(link.url)} style="${style}">`;
     const desc = isCopy
       ? `<span class="desc copy-text">${esc(link.copy)}</span><span class="desc copied-text" aria-live="polite"></span>`
       : `<span class="desc">${esc(link.desc)}</span>`;
+    const meta = isCopy
+      ? `<span class="handle">คัดลอก${svg(15, COPY, 'class="arr" stroke-width="2.2"')}</span>`
+      : `<span class="handle">${esc(handleOf(link))}${svg(15, ARROW, 'class="arr" stroke-width="2.4"')}</span>`;
     return (
       open +
+      markIcon(link.icon) +
       `<div class="top">` +
-      `<div class="tile" style="background:${esc(link.tileBg || "#3A2614")};color:${esc(fg)}">${svg(24, ICONS[link.icon] || ICONS.mail, 'stroke-width="2"')}</div>` +
-      `<span style="color:#C9B9A7">${svg(18, isCopy ? COPY : ARROW, 'class="arr" stroke-width="2"')}</span>` +
+      `<div class="tile">${tileIcon(link.icon)}</div>` +
+      meta +
       `</div>` +
       `<div class="text"><span class="title">${esc(link.title)}</span>${desc}</div>` +
       (isCopy ? `</button>` : `</a>`)

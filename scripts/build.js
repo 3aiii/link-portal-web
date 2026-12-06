@@ -42,8 +42,11 @@ if (!errors.length) {
 
   // 4. config.js is well-formed.
   const icons = new Set();
-  const iconBlock = /const ICONS = \{([\s\S]*?)\n\s*\};/.exec(read("app.js"));
-  if (iconBlock) for (const [, name] of iconBlock[1].matchAll(/^\s*(\w+):/gm)) icons.add(name);
+  // Card icons come from two maps in app.js: ICONS (stroked) and BRANDS (logos).
+  for (const map of ["ICONS", "BRANDS"]) {
+    const block = new RegExp(`const ${map} = \\{([\\s\\S]*?)\\n\\s*\\};`).exec(read("app.js"));
+    if (block) for (const [, name] of block[1].matchAll(/^\s*(\w+):/gm)) icons.add(name);
+  }
 
   let config = null;
   try {

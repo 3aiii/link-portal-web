@@ -281,31 +281,48 @@ a:hover { color: #FFB070; }
   transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.25s ease, box-shadow 0.25s ease;
 }
 .cd > * { position: relative; z-index: 1; }
-.cd::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(120% 80% at 0% 0%, rgba(255, 122, 26, 0.18), transparent 60%);
-  opacity: 0;
-  transition: opacity 0.3s ease;
-  z-index: 0;
-}
-.cd .tile { transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
-.cd .arr { transition: transform 0.2s ease, opacity 0.2s ease; opacity: 0.6; flex: 0 0 auto; }
+.cd .arr { transition: transform 0.2s ease; flex: 0 0 auto; }
 
+/* Oversized logo cropped off the bottom-right corner; it swings upright and
+   brightens on hover. */
+.cd > .mark {
+  position: absolute;
+  z-index: 0;
+  right: -26px;
+  bottom: -34px;
+  line-height: 0;
+  color: var(--brand, var(--accent));
+  opacity: 0.07;
+  transform: rotate(-14deg);
+  transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s ease;
+  pointer-events: none;
+}
+
+/* Hover: the card lifts off a hard shadow in its own brand colour (no glow). */
 @media (hover: hover) and (pointer: fine) {
   .cd:hover {
-    transform: perspective(700px) rotateX(3deg) translateY(-4px);
-    border-color: var(--accent) !important;
-    box-shadow: 0 18px 40px -16px rgba(255, 122, 26, 0.5);
+    transform: translate(-4px, -4px);
+    border-color: var(--brand, var(--accent)) !important;
+    box-shadow: 6px 6px 0 var(--brand, var(--accent));
   }
-  .cd:hover::before { opacity: 1; }
-  .cd:hover .tile { transform: scale(1.08) rotate(-6deg); }
-  .cd:hover .arr { transform: translate(3px, -3px); opacity: 1; }
+  .cd:hover > .mark { opacity: 0.2; transform: rotate(0deg) translate(-8px, -6px); }
+  .cd:hover .arr { transform: translate(2px, -2px); }
 }
-.cd:active { transform: scale(0.97); border-color: var(--accent) !important; }
-.cd:active::before { opacity: 1; }
-.cd:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.cd:active { transform: translate(0, 0); box-shadow: 0 0 0 var(--brand, var(--accent)); border-color: var(--brand, var(--accent)) !important; }
+.cd:focus-visible { outline: 3px solid var(--brand, var(--accent)); outline-offset: 3px; }
+
+/* The card's real address (@esahp.law, twitch.tv/0_phase) in place of a bare arrow. */
+.handle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: "Space Grotesk", sans-serif;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  min-width: 0;
+}
 
 .tile {
   display: flex;
@@ -316,9 +333,11 @@ a:hover { color: #FFB070; }
 
 /* featured (Donate) */
 .cd-featured {
+  --brand: #1A0F06; /* dark shadow and mark on the orange card */
   color: #1A0F06;
   background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
-  border: 2px solid var(--accent);
+  border: 2px solid #1A0F06;
+  box-shadow: 4px 4px 0 #1A0F06;
   border-radius: 22px;
   padding: 24px;
   display: flex;
@@ -336,6 +355,14 @@ a:hover { color: #FFB070; }
   line-height: 1.2;
 }
 .cd-featured .desc { font-size: 14px; line-height: 1.5; color: #3A220E; }
+.cd-featured > .mark { opacity: 0.1; right: -10px; bottom: -40px; }
+.cd-featured .handle { align-self: flex-start; padding: 4px 9px; border-radius: 999px; background: rgba(26, 15, 6, 0.12); }
+@media (hover: hover) and (pointer: fine) {
+  .cd-featured:hover > .mark { opacity: 0.16; }
+}
+@media (max-width: 480px) {
+  .cd-featured .handle { display: none; }
+}
 
 /* grid cards */
 .cd-small {
@@ -349,8 +376,9 @@ a:hover { color: #FFB070; }
   gap: 18px;
 }
 .cd-small:hover, .cd-small:active { color: var(--text); }
-.cd-small .top { display: flex; justify-content: space-between; align-items: flex-start; }
-.cd-small .tile { width: 48px; height: 48px; border-radius: 14px; }
+.cd-small .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.cd-small .tile { width: 48px; height: 48px; border-radius: 14px; background: var(--brand-bg); color: var(--brand); }
+.cd-small .handle { color: var(--brand); opacity: 0.85; padding-top: 4px; overflow: hidden; }
 .cd-small .text { display: flex; flex-direction: column; gap: 4px; }
 .cd-small .title {
   font-family: "Space Grotesk", "IBM Plex Sans Thai", sans-serif;
@@ -366,7 +394,6 @@ a:hover { color: #FFB070; }
   background-image: repeating-linear-gradient(135deg, transparent 0 10px, rgba(255, 255, 255, 0.018) 10px 20px);
 }
 .cd-soon .tile, .cd-soon .title, .cd-soon .soon-desc { opacity: 0.5; filter: saturate(0.35); }
-.cd-soon::before { display: none; }
 @media (hover: hover) and (pointer: fine) {
   .cd-soon:hover { transform: none; box-shadow: none; border-color: #4A3A2A !important; }
   .cd-soon:hover .tile { transform: none; }
@@ -404,18 +431,6 @@ a:hover { color: #FFB070; }
 .cd-copy.copied .copy-text { display: none; }
 .cd-copy.copied .copied-text { display: inline; }
 
-/* light sweep across the featured card */
-.shine::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 22%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.4), transparent);
-  animation: shine 3.6s ease-in-out infinite;
-  z-index: 1;
-}
-
 footer {
   font-size: 13px;
   color: var(--footer);
@@ -433,7 +448,6 @@ footer {
   10% { opacity: 0.9; }
   100% { transform: translateY(-110vh) scale(0.4); opacity: 0; }
 }
-@keyframes shine { 0%, 60% { transform: translateX(-120%) skewX(-20deg); } 100% { transform: translateX(420%) skewX(-20deg); } }
 @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
 @keyframes beat { 0%, 100% { transform: scale(1); } 15% { transform: scale(1.15); } 30% { transform: scale(1); } 45% { transform: scale(1.1); } }
 
@@ -444,7 +458,7 @@ footer {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .in, .ring, .glow, .ember, .cat, .cat *, .avatar-face, .heart-pop, .cat-bubble, .cd-featured .heart, .shine::after { animation: none !important; }
+  .in, .ring, .glow, .ember, .cat, .cat *, .avatar-face, .heart-pop, .cat-bubble, .cd-featured .heart, .cd > .mark { animation: none !important; }
   .cat .head, .cat .pupil { transition: none; }
   .cat3d-canvas { transition: none; transform: none; }
   .ember { display: none; }

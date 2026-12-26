@@ -13,18 +13,22 @@
 </head>
 <body>
   <div class="wrap" id="wrap">
-    <div class="grid-bg" aria-hidden="true"></div>
     <div class="spotlight" aria-hidden="true"></div>
     <div class="embers" id="embers" aria-hidden="true"></div>
 
-    <main class="content">
-      <section class="hero">
-        <div class="avatar in" id="avatar">
-          <div class="glow" aria-hidden="true"></div>
-          <div class="ring" aria-hidden="true"></div>
-          <div class="avatar-face" id="avatar-face">
-            <!-- The cat's behaviour (eye tracking, blinks, ear twitches, moods)
-                 is driven by the cat section of app.js via classes on .cat. -->
+    <main class="page">
+      <!-- The poster: the name set huge, the cat sitting in the dip its short
+           letters leave, a low sun behind. Sizes inside are in em of the name;
+           app.js measures the letters and says where the cat sits. -->
+      <section class="stage">
+        <div class="poster" id="poster">
+          <div class="sun" aria-hidden="true"></div>
+          <div class="word-row" id="word-row">
+            <h1 class="word" id="name">Esahp</h1>
+          </div>
+          <!-- SVG cat: shown only when WebGL isn't available (see app.js). -->
+          <div class="avatar" id="avatar">
+            <div class="avatar-face" id="avatar-face">
             <svg class="cat" id="cat" width="80" height="80" viewBox="0 0 100 100" role="img" aria-label="แมวดำ อวาตาร์">
               <g class="head">
                 <!-- Ear bases sit inside the head ellipse so the ears grow out
@@ -74,14 +78,17 @@
                 <path class="mouth" d="M45.5 66.5 Q47.8 69.2 50 66.5 Q52.2 69.2 54.5 66.5" stroke="#4A3026" stroke-width="1.2" stroke-linecap="round" fill="none"></path>
               </g>
             </svg>
+            </div>
           </div>
+          <div class="cat-hit" id="cat-hit" role="button" tabindex="0" aria-label="แมวดำ — กดเพื่อลูบหัว" hidden></div>
+          <button type="button" class="ball" id="ball" aria-label="โยนลูกบอลให้แมว"></button>
         </div>
-        <h1 class="ttl in" id="name">Esahp<span class="dot">.</span></h1>
       </section>
 
-      <nav class="links" id="links" aria-label="ลิงก์"></nav>
-
-      <footer class="in" id="footer">© 2026 Esahp</footer>
+      <div class="side">
+        <nav class="links" id="links" aria-label="ลิงก์"></nav>
+        <footer class="in" id="footer">© 2026 Esahp</footer>
+      </div>
     </main>
   </div>
 

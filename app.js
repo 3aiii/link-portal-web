@@ -119,7 +119,9 @@
       : `<span class="desc">${esc(link.desc)}</span>`;
     const meta = isCopy
       ? `<span class="handle">คัดลอก${svg(15, COPY, 'class="arr" stroke-width="2.2"')}</span>`
-      : `<span class="handle">${esc(handleOf(link))}${svg(15, ARROW, 'class="arr" stroke-width="2.4"')}</span>`;
+      : `<span class="handle go">${svg(18, ARROW, 'class="arr" stroke-width="2.4"')}</span>`;
+    // the address goes under the description, where it always has room
+    const address = isCopy ? "" : `<span class="handle address">${esc(handleOf(link))}</span>`;
     return (
       open +
       markIcon(link.icon) +
@@ -127,7 +129,7 @@
       `<div class="tile">${tileIcon(link.icon)}</div>` +
       meta +
       `</div>` +
-      `<div class="text"><span class="title">${esc(link.title)}</span>${desc}</div>` +
+      `<div class="text"><span class="title">${esc(link.title)}</span>${desc}${address}</div>` +
       (isCopy ? `</button>` : `</a>`)
     );
   }
@@ -207,10 +209,63 @@
   footer.style.animationDelay = `${(delay + 0.07).toFixed(2)}s`;
 
   if (config.name) {
-    const nameEl = document.getElementById("name");
-    nameEl.firstChild.textContent = config.name;
     document.title = config.name;
   }
+
+  // ---------- poster ----------
+  // The name is split into letters so the cat can sit in the dip: the pair of
+  // neighbouring letters with the lowest tops (nearest the middle on a tie).
+  // For "Esahp" that's "sa", between the tall E and h.
+  const poster = document.getElementById("poster");
+  const ballBtn = document.getElementById("ball");
+  const word = document.getElementById("name");
+  const chars = [...(config.name || word.textContent.trim())];
+  word.setAttribute("aria-label", chars.join(""));
+  word.innerHTML =
+    chars.map((c, i) => `<span class="ch" aria-hidden="true" style="--i:${i}">${esc(c)}</span>`).join("") +
+    '<span class="baseline" aria-hidden="true"></span>';
+  const letters = [...word.querySelectorAll(".ch")];
+  let perch = [];
+
+  // Measures the letters (offset*, so running entrance animations don't
+  // matter) and returns, in poster pixels, where the cat sits and where the
+  // ball rests. cat3d.js calls it on every resize.
+  function layoutPoster() {
+    const em = parseFloat(getComputedStyle(word).fontSize);
+    const row = document.getElementById("word-row");
+    const ox = row.offsetLeft + word.offsetLeft;
+    const oy = row.offsetTop + word.offsetTop;
+    const mark = word.querySelector(".baseline");
+    const baseline = oy + mark.offsetTop + mark.offsetHeight;
+    const g = document.createElement("canvas").getContext("2d");
+    g.font = '700 100px "Space Grotesk", sans-serif';
+    const tops = chars.map((c) => g.measureText(c).actualBoundingBoxAscent / 100);
+    let best = 0;
+    let bestScore = Infinity;
+    for (let i = 0; i < Math.max(1, chars.length - 1); i++) {
+      const top = Math.max(tops[i], tops[i + 1] ?? 0);
+      const score = top * 10 + Math.abs(i + 0.5 - (chars.length - 1) / 2) * 0.1;
+      if (score < bestScore) [best, bestScore] = [i, score];
+    }
+    perch = letters.slice(best, best + 2);
+    letters.forEach((l) => l.classList.toggle("perch", perch.includes(l)));
+    const last = perch[perch.length - 1];
+    const perchX = ox + (perch[0].offsetLeft + last.offsetLeft + last.offsetWidth) / 2;
+    const perchY = baseline - Math.max(tops[best], tops[best + 1] ?? 0) * em;
+    poster.style.setProperty("--px", `${perchX}px`);
+    poster.style.setProperty("--py", `${perchY}px`);
+    const d = ballBtn.offsetWidth;
+    const end = letters[letters.length - 1];
+    const ballX = ox + end.offsetLeft + end.offsetWidth + 0.05 * em + d / 2;
+    ballBtn.style.left = `${ballX - d / 2}px`;
+    ballBtn.style.top = `${baseline - d}px`;
+    return { em, width: poster.offsetWidth, height: poster.offsetHeight, perchX, perchY, ballX, ballY: baseline - d / 2, ballR: d / 2,
+      baseline, letters: letters.map((l) => ({ x: ox + l.offsetLeft, w: l.offsetWidth, perch: perch.includes(l) })) };
+  }
+  layoutPoster();
+  document.fonts?.ready.then(layoutPoster);
+  window.addEventListener("resize", layoutPoster);
+
 
   // Embers: fixed positions/sizes/timings from the design.
   const EMBERS = [
@@ -273,7 +328,19 @@
     loadScript("vendor/three.min.js")
       .then(() => loadScript("cat3d.js"))
       .then(() => {
-        const ok = window.Cat3D && window.Cat3D.mount(avatar, { accent, links: document.getElementById("links") });
+        const ok =
+          window.Cat3D &&
+          window.Cat3D.mount({
+            accent,
+            poster,
+            ball: ballBtn,
+            hit: document.getElementById("cat-hit"),
+            links: document.getElementById("links"),
+            layout: layoutPoster,
+            backdrop: document.getElementById("wrap"),
+            chars,
+            letters,
+          });
         if (!ok) throw new Error("3D cat unavailable");
       })
       .catch((err) => {

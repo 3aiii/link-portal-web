@@ -1,114 +1,44 @@
-// 3D black cat avatar, drawn with Three.js (vendor/three.min.js, global THREE).
+// The poster's 3D scene -- the name, the cat, the sun -- drawn with Three.js
+// (vendor/three.min.js, global THREE).
 // app.js loads this on demand and calls Cat3D.mount(); if it returns false
 // (no THREE, no WebGL) app.js keeps the SVG cat instead.
 //
-// A chubby cat sitting in place. Its body, legs, paws and neck are one smooth
-// mesh and its head another (both built at load from distance fields); the
-// head turns, the ears and tail move.
+// How it's made
+// - Shapes: body, head and arms are distance fields (ellipsoids and capsules
+//   melted together), meshed at load with surface nets, between frames.
+// - Fur: each mesh is drawn as a stack of shells pushed out along the normals;
+//   a noise pattern fixed to the body cuts them into strands. The number of
+//   shells drops by itself on slow machines.
+// - Rig: the torso bends about the hips, both arms are three-bone chains
+//   placed by IK (so paws stay planted while the body leans), head, ears,
+//   lids and tail move on their own.
 //
-// Behaviour: head and eyes follow the pointer (and wander when the pointer is
-// idle, getting sleepy after a while); blinks, slow blinks, ear twitches, a
-// swaying tail; ^ ^ eyes, blush, purr and head rubs while hovered or petted;
-// wide eyes while a link card is hovered. Click / Enter: a happy hop with
-// hearts.
+// - Name: the letters are read off the page's own font (canvas -> distance
+//   field -> rounded, extruded mesh) and lined up with the real <h1>, which
+//   goes clear once they're up. Each sits on a spring: they give under the
+//   cat, nudge their neighbours, and bob when pointed at.
+// - Light: a low sun behind (real position, so the letters nearest it catch
+//   the most), a soft key in front, contact shadows from the cat's body, paws
+//   and ball, and a coloured light from whichever card is hovered.
+// - Depth: the camera slides with the pointer while the front of the letters
+//   stays locked to the page (an off-axis projection), like a window.
 //
-// Actions: a yawn every so often (and before dozing off); left alone it
-// falls asleep with floating "z"s and startles awake when you come back;
-// click it quickly three times and it sneezes.
-//
-// Easter eggs: type "meow" (or "เหมียว") and it meows back; the Konami code
-// (up up down down left right left right B A) puts on its sunglasses; keep
-// petting it for a few seconds and it bursts into hearts.
+// What it does
+// - Watches the pointer; half-lidded side-eye when nothing happens; slow
+//   blinks, ear twitches, a swaying tail; yawns, dozes off with "z"s and
+//   startles awake.
+// - Petted (mouse or finger): ^ ^ eyes, blush, head rubs, kneading paws.
+//   Clicked: a hop with hearts. Three quick clicks: a sneeze.
+// - The ball (the full stop after the name): click it and it's thrown to the
+//   cat, who bats it back.
+// - While the featured card is hovered it beckons with one paw, like a lucky
+//   cat; other cards make its eyes go wide.
+// - Easter eggs: type "meow" / "เหมียว"; the Konami code; keep petting it.
 (function () {
   "use strict";
 
   // ---------- shaders ----------
-  // "Fur": wrapped diffuse from the upper left, a broken-up (noisy) rim that
-  // is warm accent on the right and cool violet on the left, and a soft sheen.
-  // USE_TINT: per-vertex `aTint` blends toward uTint (pink inner ears) and
-  // `aWhite` toward uWhite (white muzzle and eyebrow spots); `aBlush` marks
-  // the cheeks, tinted pink by uBlush (0..1) when the cat is affectionate.
-  // USE_AO: per-vertex `aAO` (1 open .. 0 enclosed), baked at load, darkens
-  // creases: under the chin, between the legs, round the paws on the floor.
-  // USE_EARS: per-vertex `aEar` (-1..0 left ear, 0..1 right ear, weight =
-  // how far up the ear) bends the ears around their base for twitches, so the
-  // head stays one seamless mesh.
-  const FUR_VERT = `
-    varying vec3 vN;
-    varying vec3 vV;
-    varying vec3 vObj;
-    #ifdef USE_TINT
-      attribute float aTint;
-      attribute float aWhite;
-      attribute float aBlush;
-      varying float vTint;
-      varying float vWhite;
-      varying float vBlush;
-    #endif
-    #ifdef USE_AO
-      attribute float aAO;
-      varying float vAO;
-    #endif
-    #ifdef USE_EARS
-      attribute float aEar;
-      uniform vec2 uEarL;
-      uniform vec2 uEarR;
-      uniform vec3 uPivL;
-      uniform vec3 uPivR;
-      mat3 rotXZ(float ax, float az) {
-        float cx = cos(ax), sx = sin(ax), cz = cos(az), sz = sin(az);
-        return mat3(cz, sz, 0.0, -sz, cz, 0.0, 0.0, 0.0, 1.0) * mat3(1.0, 0.0, 0.0, 0.0, cx, sx, 0.0, -sx, cx);
-      }
-    #endif
-    void main() {
-      vec3 p = position;
-      vec3 nrm = normal;
-      #ifdef USE_EARS
-        if (aEar != 0.0) {
-          float w = abs(aEar);
-          vec3 piv = aEar < 0.0 ? uPivL : uPivR;
-          vec2 a = (aEar < 0.0 ? uEarL : uEarR) * w;
-          mat3 R = rotXZ(a.x, a.y);
-          p = piv + R * (p - piv);
-          nrm = R * nrm;
-        }
-      #endif
-      #ifdef USE_TINT
-        vTint = aTint;
-        vWhite = aWhite;
-        vBlush = aBlush;
-      #endif
-      #ifdef USE_AO
-        vAO = aAO;
-      #endif
-      vec4 mv = modelViewMatrix * vec4(p, 1.0);
-      vN = normalize(normalMatrix * nrm);
-      vV = normalize(-mv.xyz);
-      vObj = position;
-      gl_Position = projectionMatrix * mv;
-    }`;
-  const FUR_FRAG = `
-    uniform float uObjScale;
-    #ifdef USE_TINT
-      uniform vec3 uTint;
-      uniform vec3 uWhite;
-      uniform vec3 uBlushCol;
-      uniform float uBlush;
-      varying float vTint;
-      varying float vWhite;
-      varying float vBlush;
-    #endif
-    #ifdef USE_AO
-      varying float vAO;
-    #endif
-    uniform vec3 uBase;
-    uniform vec3 uRim;
-    uniform vec3 uRim2;
-    uniform float uRimK;
-    uniform vec3 uLight;
-    varying vec3 vN;
-    varying vec3 vV;
-    varying vec3 vObj;
+  const NOISE = `
     float hash(vec3 p) {
       p = fract(p * 0.3183099 + 0.1);
       p *= 17.0;
@@ -122,107 +52,432 @@
         mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
         mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y),
         f.z);
+    }`;
+
+  // Fur. Drawn instanced, one instance per shell (aShell = 0, 1, 2 ...).
+  //   aLen  fur length here (0 = bare skin: round the eyes, nose, mouth)
+  //   aAO   baked ambient occlusion
+  // BODY bends about the hips; ARM follows three bones; HEAD has the ears'
+  // bend and the coat's colours; TAIL takes its strands from aRest, because
+  // its own positions change every frame.
+  const FUR_VERT = `
+    attribute float aShell;
+    uniform float uShells;
+    uniform float uFur;
+    uniform vec3 uSway;
+    varying vec3 vN;
+    varying vec3 vV;
+    varying vec3 vRest;
+    varying float vShell;
+    varying float vLen;
+    varying float vAO;
+    #ifdef TAIL
+      attribute vec3 aRest;
+    #else
+      attribute float aLen;
+      attribute float aAO;
+    #endif
+    #ifdef BODY
+      uniform vec2 uLean;
+      uniform float uBreath;
+      uniform vec3 uHip;
+    #endif
+    #ifdef ARM
+      attribute vec2 aBone;
+      uniform mat4 uB0;
+      uniform mat4 uB1;
+      uniform mat4 uB2;
+    #endif
+    #ifdef HEAD
+      attribute float aTint;
+      attribute float aWhite;
+      attribute float aBlush;
+      attribute float aEar;
+      varying float vTint;
+      varying float vWhite;
+      varying float vBlush;
+      uniform vec2 uEarL;
+      uniform vec2 uEarR;
+      uniform vec3 uPivot;
+    #endif
+    mat3 rotXZ(float ax, float az) {
+      float cx = cos(ax), sx = sin(ax), cz = cos(az), sz = sin(az);
+      return mat3(cz, sz, 0.0, -sz, cz, 0.0, 0.0, 0.0, 1.0) * mat3(1.0, 0.0, 0.0, 0.0, cx, sx, 0.0, -sx, cx);
     }
+    void main() {
+      vec3 p = position;
+      vec3 n = normal;
+      vRest = position;
+      vShell = aShell / max(1.0, uShells - 1.0);
+      vec3 comb = vec3(0.0, -1.0, -0.15);
+      #ifdef TAIL
+        vRest = aRest;
+        vLen = 1.0;
+        vAO = 1.0;
+        comb = vec3(0.0, -0.5, 0.0);
+      #else
+        vLen = aLen;
+        vAO = aAO;
+      #endif
+      #ifdef BODY
+        float w = smoothstep(0.1, 1.0, p.y);
+        mat3 L = rotXZ(uLean.x * w, uLean.y * w);
+        p = uHip + L * (p - uHip);
+        n = L * n;
+        p.y *= 1.0 + uBreath;
+        p.xz *= 1.0 + uBreath * 0.7;
+      #endif
+      #ifdef ARM
+        mat4 M = uB0 * (1.0 - aBone.x) + uB1 * (aBone.x - aBone.y) + uB2 * aBone.y;
+        p = (M * vec4(p, 1.0)).xyz;
+        n = normalize(mat3(M) * n);
+      #endif
+      #ifdef HEAD
+        vTint = aTint;
+        vWhite = aWhite;
+        vBlush = aBlush;
+        if (aEar != 0.0) {
+          vec3 piv = vec3(aEar < 0.0 ? -uPivot.x : uPivot.x, uPivot.yz);
+          vec2 a = (aEar < 0.0 ? uEarL : uEarR) * abs(aEar);
+          mat3 R = rotXZ(a.x, a.y);
+          p = piv + R * (p - piv);
+          n = R * n;
+        }
+        // the coat grows away from the nose
+        comb = normalize(position - vec3(0.0, -0.1, 0.75)) + vec3(0.0, -0.35, 0.0);
+      #endif
+      comb += uSway;
+      comb -= n * dot(comb, n);
+      vec3 dir = normalize(n + comb * vShell * 0.85);
+      p += dir * (uFur * vLen * vShell);
+      vec4 mv = modelViewMatrix * vec4(p, 1.0);
+      vN = normalize(normalMatrix * n);
+      vV = normalize(-mv.xyz);
+      gl_Position = projectionMatrix * mv;
+    }`;
+  const FUR_FRAG = `
+    uniform float uObj;
+    uniform vec3 uBase;
+    uniform vec3 uRim;
+    uniform vec3 uRim2;
+    uniform vec3 uLight;
+    varying vec3 vN;
+    varying vec3 vV;
+    varying vec3 vRest;
+    varying float vShell;
+    varying float vLen;
+    varying float vAO;
+    uniform vec3 uCard; // light from the hovered card
+    uniform vec3 uCardDir;
+    #ifdef HEAD
+      uniform vec3 uTint;
+      uniform vec3 uWhite;
+      uniform vec3 uBlushCol;
+      uniform float uBlush;
+      varying float vTint;
+      varying float vWhite;
+      varying float vBlush;
+    #endif
+    ${NOISE}
+    #ifdef ARM
+      // Pink pads on the sole, found from the arm's own unposed shape.
+      float pads(vec3 r) {
+        if (r.y > -0.6) return 0.0;
+        float d = length((r.xz - vec2(0.0, 0.0)) / vec2(0.062, 0.05));
+        d = min(d, length((vec2(abs(r.x), r.z) - vec2(0.03, 0.115)) / vec2(0.024, 0.031)));
+        d = min(d, length((vec2(abs(r.x), r.z) - vec2(0.083, 0.082)) / vec2(0.023, 0.029)));
+        return 1.0 - smoothstep(0.86, 1.06, d);
+      }
+    #endif
+    void main() {
+      float h = vShell;
+      #ifdef ARM
+        float pad = pads(vRest);
+        if (pad > 0.4 && h > 0.001) discard;
+      #endif
+      vec3 q = vRest * uObj;
+      float clump = noise(q * 10.0);
+      if (h > 0.001) {
+        if (vLen < 0.03) discard;
+        float strand = noise(q * 74.0) * 0.6 + noise(q * 150.0 + 5.0) * 0.4;
+        if (strand < mix(0.2, 0.74, pow(h, 0.85)) - (clump - 0.5) * 0.24) discard;
+      }
+      vec3 n = normalize(vN);
+      if (!gl_FrontFacing) n = -n;
+      float ndv = max(dot(n, normalize(vV)), 0.0);
+      float wrap = max((dot(n, uLight) + 0.4) / 1.4, 0.0);
+      vec3 base = uBase;
+      float rimK = 1.0;
+      float root = 0.26;
+      #ifdef HEAD
+        base = mix(mix(uBase, uWhite, vWhite), uTint, vTint);
+        base = mix(base, uBlushCol, vBlush * uBlush * 0.6);
+        rimK = 1.0 - 0.75 * max(vTint, vWhite);
+        root = mix(0.26, 0.88, max(vTint, vWhite));
+      #endif
+      #ifdef ARM
+        base = mix(base, vec3(0.93, 0.55, 0.6), pad);
+        rimK *= 1.0 - pad;
+        // creases between the toes
+        float toe = smoothstep(0.1, 0.17, vRest.z) * step(vRest.y, -0.52);
+        base *= 1.0 - 0.6 * toe * (1.0 - smoothstep(0.004, 0.016, abs(abs(vRest.x) - 0.05)));
+      #endif
+      // roots sit in the shade of the coat, tips catch the light
+      float depth = mix(0.85, mix(root, 1.3, h), smoothstep(0.0, 0.3, vLen));
+      float ao = vAO;
+      #ifdef ARM
+        depth = mix(depth, 1.05, pad);
+        ao = max(ao, pad);
+        wrap = max(wrap, pad * 0.55);
+      #endif
+      vec3 c = base * (0.34 + 1.1 * wrap) * depth * mix(0.3, 1.0, ao);
+      // the low sun behind: warm light through the edge of the coat
+      float rim = pow(1.0 - ndv, 2.3);
+      vec3 rimCol = mix(uRim2, uRim, smoothstep(-0.95, -0.1, n.x + n.y * 0.5));
+      c += rimCol * rim * rimK * (0.16 + 0.95 * h) * mix(0.25, 1.0, ao);
+      c += vec3(1.0, 0.78, 0.6) * pow(wrap, 5.0) * 0.1 * h * rimK;
+      // the card's own colour, washing over the side that faces it
+      float cd = max(dot(n, uCardDir) * 0.75 + 0.25, 0.0);
+      c += uCard * cd * cd * (0.05 + 0.4 * h + 0.5 * rim) * mix(0.3, 1.0, ao) * (0.6 + base * 1.4);
+      gl_FragColor = vec4(c, 1.0);
+    }`;
+
+  // Plain smooth things: lids, collar, bell, nose, sunglasses, the ball.
+  const SKIN_VERT = `
+    varying vec3 vN;
+    varying vec3 vV;
+    varying vec3 vP;
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      vN = normalize(normalMatrix * normal);
+      vV = normalize(-mv.xyz);
+      vP = position;
+      gl_Position = projectionMatrix * mv;
+    }`;
+  const SKIN_FRAG = `
+    uniform vec3 uBase;
+    uniform vec3 uRim;
+    uniform float uGloss;
+    uniform vec3 uLight;
+    uniform vec3 uCard;
+    uniform vec3 uCardDir;
+    #ifdef YARN
+      uniform mat3 uTurn;
+    #endif
+    varying vec3 vN;
+    varying vec3 vV;
+    varying vec3 vP;
     void main() {
       vec3 n = normalize(vN);
       if (!gl_FrontFacing) n = -n;
       vec3 v = normalize(vV);
-      float wrap = max((dot(n, uLight) + 0.35) / 1.35, 0.0);
-      float ndv = max(dot(n, v), 0.0);
-      vec3 q = vObj * uObjScale;
-      float fuzz = noise(q * 22.0) * 0.65 + noise(q * 55.0) * 0.35;
-      float rim = pow(1.0 - ndv, 2.6) * (0.85 + 0.3 * fuzz);
-      vec3 rimCol = mix(uRim2, uRim, smoothstep(-0.45, 0.25, n.x + 0.1));
-      vec3 h = normalize(uLight + v);
-      float spec = pow(max(dot(n, h), 0.0), 26.0) * 0.16;
+      float wrap = max((dot(n, uLight) + 0.4) / 1.4, 0.0);
       vec3 base = uBase;
-      float rimK = uRimK;
-      #ifdef USE_TINT
-        base = mix(mix(uBase, uWhite, vWhite), uTint, vTint);
-        base = mix(base, uBlushCol, vBlush * uBlush * 0.55);
-        rimK *= 1.0 - 0.7 * max(vTint, vWhite);
+      #ifdef YARN
+        // wound thread: bundles of strands crossing over the ball, each strand
+        // rounded (the normal rolls across it) and dark where it meets the next
+        vec3 a = abs(vP);
+        vec3 across = a.x > a.y && a.x > a.z ? vec3(0.0, 0.9, 0.45) : a.y > a.z ? vec3(-0.35, 0.0, 0.95) : vec3(0.8, 0.6, 0.0);
+        float g = dot(vP, across) * 24.0;
+        n = normalize(n + normalize(uTurn * across) * cos(g) * 0.55);
+        wrap = max((dot(n, uLight) + 0.4) / 1.4, 0.0);
+        base *= 0.5 + 0.6 * smoothstep(-1.0, 0.1, sin(g));
+        base *= 0.94 + 0.06 * sin(dot(vP, across.zxy) * 90.0 + g);
       #endif
-      float ao = 1.0;
-      #ifdef USE_AO
-        ao = vAO;
-      #endif
-      vec3 c = base * (0.55 + 1.25 * wrap) * (0.95 + 0.1 * fuzz) * mix(0.35, 1.0, ao)
-        + rimCol * rim * rimK * mix(0.4, 1.0, ao)
-        + vec3(1.0, 0.9, 0.8) * spec * ao;
+      vec3 c = base * (0.4 + 0.95 * wrap);
+      c += uRim * pow(1.0 - max(dot(n, v), 0.0), 2.6) * 0.45;
+      c += vec3(1.0, 0.95, 0.88) * pow(max(dot(n, normalize(uLight + v)), 0.0), 40.0) * uGloss;
+      c += uCard * pow(max(dot(n, uCardDir), 0.0), 1.5) * (0.1 + base * 0.7);
       gl_FragColor = vec4(c, 1.0);
     }`;
 
-  // Eyes: warm yellow iris going lime-green at the edge, a darker limbal
-  // ring, a big round pupil that moves and dilates, fixed catch-lights.
-  const EYE_VERT = `
-    varying vec3 vP;
-    varying vec3 vN;
-    varying vec3 vV;
-    void main() {
-      vec4 mv = modelViewMatrix * vec4(position, 1.0);
-      vP = position;
-      vN = normalize(normalMatrix * normal);
-      vV = normalize(-mv.xyz);
-      gl_Position = projectionMatrix * mv;
-    }`;
+  // Eyes: a domed cornea over an iris set slightly back. Fibres run out from a
+  // big round pupil, amber at its edge, yellow, then an olive ring; light
+  // pools low in the iris, opposite the highlight; the lid shades the top.
   const EYE_FRAG = `
     uniform vec2 uPupil;
-    uniform float uPupilW;
-    uniform float uPupilH;
+    uniform float uPupilR;
     uniform float uR;
-    varying vec3 vP;
+    uniform float uLidShade;
+    uniform vec3 uCard;
     varying vec3 vN;
     varying vec3 vV;
+    varying vec3 vP;
+    ${NOISE}
     void main() {
-      vec2 p = vP.xy / uR;
+      vec3 n = normalize(vN);
+      vec3 v = normalize(vV);
+      vec2 s = vP.xy / uR;
+      vec2 p = s - (v.xy - n.xy * 0.35) * 0.07 * (1.0 - dot(s, s)); // set back
       float r = length(p);
-      vec3 col = mix(vec3(1.0, 0.84, 0.2), vec3(0.9, 0.9, 0.3), smoothstep(0.55, 1.0, r));
-      float ang = atan(p.y, p.x);
-      col *= 0.93 + 0.07 * sin(ang * 31.0 + r * 9.0) * sin(ang * 13.0);
-      col *= 1.0 - smoothstep(0.8, 1.0, r) * 0.45;
-      vec2 q = (p - uPupil) / vec2(uPupilW, uPupilH);
-      float pupil = 1.0 - smoothstep(0.86, 1.0, length(q));
-      col = mix(col, vec3(0.02, 0.012, 0.01), pupil);
-      float h1 = 1.0 - smoothstep(0.12, 0.17, length(p - vec2(0.26, 0.32)));
-      float h2 = 1.0 - smoothstep(0.04, 0.08, length(p - vec2(-0.24, -0.3)));
-      float fr = pow(1.0 - max(dot(normalize(vN), normalize(vV)), 0.0), 2.0);
-      col += vec3(1.0) * (h1 * 0.95 + h2 * 0.6) + fr * 0.2;
+      vec2 d = p / max(r, 0.001);
+      vec2 q = p - uPupil;
+      float pr = length(q) / uPupilR;
+      float fibre = noise(vec3(d * 7.0, r * 1.6)) * 0.6 + noise(vec3(d * 17.0, r * 2.4 + 4.0)) * 0.4;
+      vec3 col = mix(vec3(1.0, 0.56, 0.08), vec3(1.0, 0.84, 0.16), smoothstep(0.95, 1.45, pr + (fibre - 0.5) * 0.5));
+      col = mix(col, vec3(0.72, 0.74, 0.16), smoothstep(0.72, 0.98, r + (fibre - 0.5) * 0.22));
+      col *= 0.78 + 0.44 * fibre;
+      col *= 1.0 - smoothstep(0.86, 1.0, r) * 0.7;
+      col += vec3(1.0, 0.8, 0.25) * 0.38 * pow(max(dot(d, normalize(vec2(-0.45, -0.9))), 0.0), 3.0) * smoothstep(0.35, 0.8, r) * (1.0 - smoothstep(0.85, 1.0, r));
+      float pupil = 1.0 - smoothstep(0.93, 1.03, pr);
+      col = mix(col, vec3(0.018, 0.012, 0.014), pupil);
+      col *= mix(1.0, 0.45, uLidShade * smoothstep(-0.25, 0.75, s.y));
+      // on the cornea: a window, its bounce, the sun behind you, the card
+      vec2 w = (s - vec2(0.3, 0.36)) / vec2(0.17, 0.2);
+      float win = 1.0 - smoothstep(0.82, 1.0, length(w));
+      float low = 1.0 - smoothstep(0.04, 0.085, length(s - vec2(-0.3, -0.34)));
+      float rimLight = smoothstep(0.62, 0.95, length(s)) * (1.0 - smoothstep(0.95, 1.0, length(s)));
+      col += vec3(1.0, 0.97, 0.92) * (win * 0.95 + low * 0.5);
+      col += vec3(1.0, 0.5, 0.15) * rimLight * smoothstep(0.1, 0.9, -s.x) * 0.3;
+      col += uCard * (rimLight * smoothstep(-0.2, 0.9, s.x) * 0.9 + 0.1);
       gl_FragColor = vec4(col, 1.0);
     }`;
 
-  const HEART = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21.2l8.8-8.8a5.5 5.5 0 0 0 0-7.8z"/></svg>';
+  // The letters: soft matt clay. uS are spheres standing in for the cat and
+  // its ball, for contact shade and a soft shadow from the key light.
+  const LETTER_VERT = `
+    attribute float aUp;
+    varying vec3 vN;
+    varying vec3 vW;
+    varying float vUp;
+    void main() {
+      vec4 w = modelMatrix * vec4(position, 1.0);
+      vW = w.xyz;
+      vN = normalize(mat3(modelMatrix) * normal);
+      vUp = aUp;
+      gl_Position = projectionMatrix * viewMatrix * w;
+    }`;
+  const LETTER_FRAG = `
+    uniform vec4 uS[SPHERES];
+    uniform vec3 uBase;
+    uniform vec3 uRim;
+    uniform vec3 uLight;
+    uniform vec3 uSun;
+    uniform vec3 uCard;
+    uniform vec3 uCardDir;
+    uniform float uSunUp;
+    varying vec3 vN;
+    varying vec3 vW;
+    varying float vUp;
+    ${NOISE}
+    void main() {
+      vec3 n = normalize(vN);
+      // the faintest thumb-marks, so it reads as something made
+      n = normalize(n + (vec3(noise(vW * 9.0), noise(vW * 9.0 + 7.0), noise(vW * 9.0 + 13.0)) - 0.5) * 0.07);
+      vec3 v = normalize(cameraPosition - vW);
+      float occ = 1.0;
+      float shadow = 1.0;
+      for (int i = 0; i < SPHERES; i++) {
+        vec3 o = uS[i].xyz - vW;
+        float r = uS[i].w;
+        float d2 = dot(o, o);
+        float d = sqrt(d2);
+        occ *= 1.0 - clamp(dot(n, o / d) * 0.8 + 0.2, 0.0, 1.0) * min(1.0, r * r / d2) * 0.85;
+        float along = dot(o, uLight);
+        float miss = sqrt(max(0.0, d2 - along * along));
+        shadow *= 1.0 - smoothstep(r * 1.35 + along * 0.12, r * 0.55, miss) * step(0.0, along) * 0.62;
+      }
+      float key = max((dot(n, uLight) + 0.35) / 1.35, 0.0);
+      vec3 sky = mix(vec3(0.24, 0.17, 0.2), vec3(0.5, 0.42, 0.36), n.y * 0.5 + 0.5);
+      vec3 c = uBase * (sky * occ + vec3(1.0, 0.93, 0.84) * key * 0.84 * shadow * mix(0.5, 1.0, occ));
+      // the sun: strongest on whatever is near it and turned towards it
+      vec3 s = uSun - vW;
+      float sd = length(s);
+      float near = 1.0 / (1.0 + sd * sd * 0.22);
+      float hit = max(dot(n, s / sd) * 0.85 + 0.15, 0.0);
+      c += uRim * uBase * hit * near * 2.3 * mix(0.35, 1.0, occ) * uSunUp;
+      // light bleeding through the thin edges
+      float edge = pow(1.0 - max(dot(n, v), 0.0), 2.6);
+      c += uRim * edge * (0.12 + near * 0.95) * mix(0.3, 1.0, occ) * uSunUp;
+      c += vec3(1.0, 0.95, 0.88) * pow(max(dot(n, normalize(uLight + v)), 0.0), 26.0) * 0.1 * shadow;
+      float cd = max(dot(n, uCardDir), 0.0);
+      c += uCard * uBase * (cd * cd * 0.75 + edge * 0.35) * occ;
+      // the feet of the letters sink into the dusk
+      c *= mix(vec3(0.66, 0.6, 0.62), vec3(1.0), smoothstep(-0.32, 0.34, vUp));
+      gl_FragColor = vec4(c, 1.0);
+    }`;
 
+  // The sun: a disc that dissolves into drifting bands of haze low down.
+  const QUAD_VERT = `
+    varying vec2 vUv2;
+    void main() {
+      vUv2 = position.xy * 2.0;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`;
+  const SUN_FRAG = `
+    uniform float uTime;
+    uniform float uUp;
+    uniform float uPx;
+    uniform vec3 uHot;
+    uniform vec3 uMid;
+    uniform vec3 uLow;
+    varying vec2 vUv2;
+    ${NOISE}
+    float fbm(vec3 p) {
+      return noise(p) * 0.55 + noise(p * 2.1 + 3.0) * 0.3 + noise(p * 4.3 + 9.0) * 0.15;
+    }
+    void main() {
+      vec2 p = vUv2 * 1.08;
+      float r = length(p);
+      float a = 1.0 - smoothstep(1.0 - uPx, 1.0 + uPx, r);
+      float t = p.y * 0.5 + 0.5;
+      vec3 c = mix(uLow, uMid, smoothstep(0.12, 0.55, t));
+      c = mix(c, uHot, smoothstep(0.5, 1.02, t));
+      c += uHot * pow(r, 7.0) * 0.16 * smoothstep(-0.2, 0.8, p.y);
+      c *= 0.97 + 0.06 * fbm(vec3(p * 3.5, uTime * 0.03));
+      float band = fbm(vec3(p.x * 1.25 + uTime * 0.018, p.y * 8.5, uTime * 0.012));
+      float low = smoothstep(0.42, -0.55, p.y);
+      a *= 1.0 - smoothstep(0.62 - low * 0.32, 0.78 - low * 0.2, band) * smoothstep(0.55, 0.0, p.y) * 0.9;
+      a *= smoothstep(-0.98, -0.12, p.y + (band - 0.5) * 0.35);
+      gl_FragColor = vec4(c, a * uUp);
+    }`;
+
+  // What the sun does to the air, drawn small behind the whole page: a glow,
+  // slow faint shafts, long thin haze.
+  const SKY_FRAG = `
+    precision highp float;
+    uniform vec2 uRes;
+    uniform vec3 uSun; // px, px, radius
+    uniform float uTime;
+    uniform float uUp;
+    ${NOISE}
+    void main() {
+      vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+      vec2 q = (px - uSun.xy) / uSun.z;
+      float d = length(q);
+      vec2 dir = q / max(d, 0.001);
+      float shafts = noise(vec3(dir * 3.2, uTime * 0.035)) * noise(vec3(dir * 7.5 + 4.0, uTime * 0.05));
+      float glow = exp(-d * 1.05) * 0.62 + exp(-d * 0.42) * 0.17;
+      glow *= mix(1.0, 0.45 + shafts * 2.3, smoothstep(0.7, 2.4, d));
+      float haze = noise(vec3(q.x * 0.55 + uTime * 0.02, q.y * 2.6, uTime * 0.015)) * 0.65 + noise(vec3(q.x * 1.3 - uTime * 0.015, q.y * 6.0, 3.0)) * 0.35;
+      glow += smoothstep(0.42, 0.85, haze) * exp(-abs(q.y - 0.55) * 1.1) * exp(-d * 0.33) * 0.2;
+      vec3 c = vec3(0.0784, 0.0627, 0.047) + vec3(1.0, 0.4, 0.1) * glow * 0.62 * uUp + vec3(0.5, 0.1, 0.16) * exp(-d * 0.55) * 0.08 * uUp;
+      c = mix(vec3(0.0784, 0.0627, 0.047), c, smoothstep(1.0, 0.72, px.y / uRes.y));
+      gl_FragColor = vec4(c, 1.0);
+    }`;
+
+  const HEART = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21.2l8.8-8.8a5.5 5.5 0 0 0 0-7.8z"/></svg>';
+
+  // ---------- maths ----------
   const rand = (min, max) => min + Math.random() * (max - min);
   // Frame-rate independent ease of `a` toward `b`.
   const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
   const lerp = (a, b, k) => a + (b - a) * k;
-
-  // ---------- canvas textures ----------
-  function canvasTexture(THREE, size, draw) {
-    const c = document.createElement("canvas");
-    c.width = c.height = size;
-    const g = c.getContext("2d");
-    draw(g, size);
-    return new THREE.CanvasTexture(c);
-  }
-
-  // ---------- smooth blob meshes ----------
-  // The torso and head are each one mesh, built at load from a signed
-  // distance field: ellipsoids/cones merged with a smooth minimum, so
-  // haunches, cheeks and ears flow into the body instead of being primitives
-  // stuck together with hard creases. Meshed with naive surface nets, each
-  // vertex snapped onto the surface, normals from the field's gradient.
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const smoothstep = (a, b, v) => {
     const t = clamp((v - a) / (b - a), 0, 1);
     return t * t * (3 - 2 * t);
   };
+  // 0 -> 1 -> 0 bump over u = 0..1, 0 outside.
+  const bump = (u) => (u > 0 && u < 1 ? Math.sin(u * Math.PI) : 0);
   const len3 = (x, y, z) => Math.sqrt(x * x + y * y + z * z);
   function smin(a, b, k) {
     const h = clamp(0.5 + (0.5 * (b - a)) / k, 0, 1);
     return b + (a - b) * h - k * h * (1 - h);
   }
   const smax = (a, b, k) => -smin(-a, -b, k);
+
+  // ---------- distance fields ----------
   function sdEll(x, y, z, cx, cy, cz, rx, ry, rz) {
     x -= cx;
     y -= cy;
@@ -230,6 +485,12 @@
     const k0 = len3(x / rx, y / ry, z / rz);
     const k1 = len3(x / (rx * rx), y / (ry * ry), z / (rz * rz));
     return k1 === 0 ? -Math.min(rx, ry, rz) : (k0 * (k0 - 1)) / k1;
+  }
+  function sdCap(x, y, z, a, b, r) {
+    const px = x - a[0], py = y - a[1], pz = z - a[2];
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const h = clamp((px * ux + py * uy + pz * uz) / (ux * ux + uy * uy + uz * uz), 0, 1);
+    return len3(px - ux * h, py - uy * h, pz - uz * h) - r;
   }
   // Cone along +y from radius r1 at y=0 to r2 at y=h, rounded.
   function sdRoundCone(x, y, z, r1, r2, h) {
@@ -242,81 +503,139 @@
     return qx * a + y * b - r1;
   }
 
-  // Ears, in head space. Base at (±0.33, 0.37, -0.04), tilted outward.
-  const EAR_BASE = [0.33, 0.37, -0.04];
-  const EAR_TILT = 0.32;
-  const EAR_COS = Math.cos(EAR_TILT);
-  const EAR_SIN = Math.sin(EAR_TILT);
-  // Flattened cone with a cupped front (the inner ear carved out of it).
-  // Results go in `ear` (scalars only: this runs ~a million times at load).
-  const ear = { ly: 0, outer: 0, inner: 0, d: 0 };
+  // Head, in its own space (scaled by HEAD_SCALE about HEAD_POS).
+  const HEAD_SCALE = 0.8;
+  const HEAD_POS = [0, 1.06, 0.15];
+  const EAR_BASE = [0.33, 0.37, -0.04]; // mirrored in x, tilted outward
+  const EAR_COS = Math.cos(0.32);
+  const EAR_SIN = Math.sin(0.32);
+  const ear = { ly: 0, outer: 0, inner: 0, d: 0 }; // earParts' result
   function earParts(x, y, z, s) {
     const dx = x - s * EAR_BASE[0], dy = y - EAR_BASE[1], lz = z - EAR_BASE[2];
-    const sn = s * EAR_SIN;
-    const lx = dx * EAR_COS - dy * sn;
-    const ly = dx * sn + dy * EAR_COS;
+    const lx = dx * EAR_COS - dy * s * EAR_SIN;
+    const ly = dx * s * EAR_SIN + dy * EAR_COS;
     ear.ly = ly;
-    ear.outer = sdRoundCone(lx, ly, lz / 0.5, 0.25, 0.06, 0.46) * 0.5; // rounded tips
-    // The cut only matters near the ear, so skip it further out.
+    ear.outer = sdRoundCone(lx, ly, lz / 0.5, 0.25, 0.06, 0.46) * 0.5;
+    // the cupped front
     ear.inner = ear.outer < 0.08 ? sdRoundCone(lx, ly - 0.06, (lz - 0.08) / 0.32, 0.16, 0.04, 0.32) * 0.32 : 1;
     ear.d = smax(ear.outer, -ear.inner, 0.025);
     return ear;
   }
-
-  function headSDF(x, y, z) {
-    // Far outside everything / deep inside the skull: only the sign matters
-    // there, so answer cheaply.
-    const far = len3(x, y - 0.18, z) - 0.95;
-    if (far > 0.06) return far;
-    let d = faceSDF(x, y, z);
-    if (d < -0.15) return d;
-    // only the ear on this side can reach
-    return smin(d, earParts(x, y, z, x < 0 ? -1 : 1).d, 0.09);
-  }
-
   // The head without its ears: a wide, round, chubby face.
   function faceSDF(x, y, z) {
     let d = sdEll(x, y, z, 0, 0, 0, 0.72, 0.6, 0.6);
     if (d < -0.15) return d;
     for (let s = -1; s <= 1; s += 2) {
-      d = smin(d, sdEll(x, y, z, s * 0.4, -0.18, 0.14, 0.36, 0.26, 0.3), 0.14); // cheek fluff
+      d = smin(d, sdEll(x, y, z, s * 0.4, -0.18, 0.14, 0.36, 0.26, 0.3), 0.14); // cheek
       d = smin(d, sdEll(x, y, z, s * 0.09, -0.19, 0.48, 0.14, 0.11, 0.12), 0.07); // whisker pad
     }
     return smin(d, sdEll(x, y, z, 0, -0.29, 0.45, 0.11, 0.08, 0.09), 0.07); // chin
   }
-
-  // Head vertex extras: [ear bend weight (signed by side), pink inner-ear
-  // tint, white]. White: the muzzle patch and two little eyebrow spots.
-  function headExtras(x, y, z) {
-    let white = 0;
-    if (z > 0.25) {
-      const muzzle = sdEll(x, y, z, 0, -0.19, 0.5, 0.28, 0.2, 0.21);
-      const brow = Math.min(sdEll(x, y, z, -0.21, 0.27, 0.52, 0.06, 0.04, 0.06), sdEll(x, y, z, 0.21, 0.27, 0.52, 0.06, 0.04, 0.06));
-      white = 1 - smoothstep(-0.015, 0.015, Math.min(muzzle, brow));
-    }
-    // soft round blush patch on each cheek, outside the white muzzle
-    let blush = 0;
-    if (z > 0.2) {
-      const cheek = Math.min(sdEll(x, y, z, -0.42, -0.12, 0.42, 0.13, 0.09, 0.2), sdEll(x, y, z, 0.42, -0.12, 0.42, 0.13, 0.09, 0.2));
-      blush = (1 - smoothstep(-0.06, 0.05, cheek)) * (1 - white);
-    }
-    for (let s = -1; s <= 1; s += 2) {
-      const p = earParts(x, y, z, s);
-      if (p.outer > 0.06) continue;
-      // Bend weight only for the part of the ear that stands out from the
-      // face: the face surface round the ear's base must stay put, or it
-      // swells outward whenever the ear turns.
-      const w = smoothstep(-0.02, 0.16, p.ly) * (1 - smoothstep(0.02, 0.06, p.outer)) * smoothstep(0.005, 0.08, faceSDF(x, y, z));
-      const tint = (1 - smoothstep(0.0, 0.035, Math.abs(p.inner))) * smoothstep(0.0, 0.08, p.ly) * (p.outer < 0.03 ? 1 : 0);
-      return [s * w, tint, white, blush];
-    }
-    return [0, 0, white, blush];
+  function headSDF(x, y, z) {
+    const far = len3(x, y - 0.18, z) - 0.95;
+    if (far > 0.06) return far; // only the sign matters out here
+    const d = faceSDF(x, y, z);
+    if (d < -0.15) return d;
+    return smin(d, earParts(x, y, z, x < 0 ? -1 : 1).d, 0.09);
   }
 
-  // Runs a generator in ~8ms slices between frames, so building the meshes
-  // (a few hundred ms on a phone) never freezes the page.
-  // Yields via MessageChannel rather than setTimeout: no 4ms clamp, and not
-  // throttled to once a second when the page loads in a background tab.
+  // Sitting body in root space: floor at y = 0, facing +z. The torso has its
+  // own frame (origin at the hips, +z to the shoulders), pitched up.
+  const HIP = [0, 0.36, -0.2];
+  const PC = Math.cos(-0.6);
+  const PS = Math.sin(-0.6);
+  const torsoPoint = (x, y, z) => [x, HIP[1] + y * PC - z * PS, HIP[2] + y * PS + z * PC];
+  function torsoSDF(x, y, z) {
+    let d = sdEll(x, y, z, 0, 0.06, 0.26, 0.42, 0.4, 0.5);
+    if (d < -0.12) return d;
+    d = smin(d, sdEll(x, y, z, 0, 0.1, 0.48, 0.37, 0.38, 0.28), 0.15); // chest
+    d = smin(d, sdEll(x, y, z, 0, -0.1, 0.26, 0.37, 0.3, 0.4), 0.15); // belly
+    for (let s = -1; s <= 1; s += 2) d = smin(d, sdEll(x, y, z, s * 0.24, -0.02, 0.06, 0.3, 0.36, 0.36), 0.16); // haunch
+    return d;
+  }
+  const NECK = [torsoPoint(0, 0.14, 0.45), [0, HEAD_POS[1] - 0.12, HEAD_POS[2]]];
+  function bodySDF(x, y, z) {
+    const dy = y - HIP[1], dz = z - HIP[2];
+    let d = torsoSDF(x, dy * PC + dz * PS, -dy * PS + dz * PC);
+    if (d < -0.12) return d;
+    d = smin(d, sdCap(x, y, z, NECK[0], NECK[1], 0.27), 0.12);
+    for (let s = -1; s <= 1; s += 2) d = smin(d, sdEll(x, y, z, s * 0.33, 0.09, 0.22, 0.14, 0.1, 0.22), 0.07); // hind foot
+    return Math.max(d, -y);
+  }
+
+  // Arms: modelled straight down from the shoulder, posed by three bones.
+  const ARM_UP = 0.3;
+  const ARM_LO = 0.3;
+  const WRIST_Y = 0.1; // height of the wrist with the paw flat on the floor
+  const SHOULDER = [0.18, 0.56, 0.25];
+  const PAW_REST = [0.165, WRIST_Y, 0.43];
+  function armSDF(x, y, z) {
+    let d = sdCap(x, y, z, [0, 0.04, 0], [0, -ARM_UP, 0], 0.15);
+    d = smin(d, sdCap(x, y, z, [0, -ARM_UP, 0], [0, -ARM_UP - ARM_LO, 0], 0.122), 0.06);
+    d = smin(d, sdEll(x, y, z, 0, -0.605, 0.045, 0.145, 0.105, 0.18), 0.05); // paw
+    return smax(d, -(y + ARM_UP + ARM_LO + WRIST_Y), 0.03); // flat sole
+  }
+
+  // Ambient occlusion: step out along the normal, see how crowded it is.
+  function aoFrom(scene, x, y, z, nx, ny, nz) {
+    let occ = 0, sca = 1;
+    for (let i = 1; i <= 5; i++) {
+      const h = 0.028 * i;
+      occ += (h - scene(x + nx * h, y + ny * h, z + nz * h)) * sca;
+      sca *= 0.7;
+    }
+    return clamp(1 - 3 * occ, 0, 1);
+  }
+  const headRough = (x, y, z) => sdEll(x, y, z, HEAD_POS[0], HEAD_POS[1], HEAD_POS[2], 0.72 * HEAD_SCALE, 0.6 * HEAD_SCALE, 0.6 * HEAD_SCALE);
+  const armRough = (x, y, z) => sdCap(Math.abs(x), y, z, SHOULDER, PAW_REST, 0.12);
+  const bodyScene = (x, y, z) => Math.min(bodySDF(x, y, z), headRough(x, y, z), armRough(x, y, z) + 0.03, y + 0.03);
+  const headScene = (x, y, z) =>
+    Math.min(headSDF(x, y, z), bodySDF(x * HEAD_SCALE, HEAD_POS[1] + y * HEAD_SCALE, HEAD_POS[2] + z * HEAD_SCALE) / HEAD_SCALE);
+
+  // ---------- per-vertex coat ----------
+  const BODY_ATTRS = [["aLen", 1], ["aAO", 1]];
+  function bodyCoat(x, y, z, nx, ny, nz) {
+    const ruff = smoothstep(0.35, 0.65, y) * smoothstep(0.1, 0.4, z) * (1 - smoothstep(0.15, 0.35, Math.abs(x)));
+    const floor = smoothstep(0.02, 0.2, y);
+    return [(0.45 + 0.55 * floor) * (1 + 0.45 * ruff), aoFrom(bodyScene, x, y, z, nx, ny, nz)];
+  }
+  const ARM_ATTRS = [["aLen", 1], ["aAO", 1], ["aBone", 2]];
+  function armCoat(x, y) {
+    const elbow = smoothstep(-ARM_UP + 0.11, -ARM_UP - 0.11, y);
+    const wrist = smoothstep(-ARM_UP - ARM_LO + 0.09, -ARM_UP - ARM_LO + 0.01, y);
+    return [lerp(0.95, 0.42, smoothstep(-0.36, -0.58, y)), 1 - 0.45 * smoothstep(-0.12, 0.1, y), elbow, wrist];
+  }
+  const HEAD_ATTRS = [["aLen", 1], ["aAO", 1], ["aTint", 1], ["aWhite", 1], ["aBlush", 1], ["aEar", 1]];
+  function headCoat(x, y, z, nx, ny, nz) {
+    const ax = Math.abs(x);
+    let white = 0, blush = 0, tint = 0, earW = 0, len = 1;
+    if (z > 0.2) {
+      const muzzle = sdEll(x, y, z, 0, -0.19, 0.5, 0.28, 0.2, 0.21);
+      const brow = sdEll(ax, y, z, 0.21, 0.28, 0.52, 0.075, 0.05, 0.08);
+      white = 1 - smoothstep(-0.015, 0.015, Math.min(muzzle, brow));
+      blush = (1 - smoothstep(-0.06, 0.05, sdEll(ax, y, z, 0.42, -0.12, 0.42, 0.13, 0.09, 0.2))) * (1 - white);
+      // short on the face, none where the eyes, nose and mouth are
+      const front = smoothstep(0.2, 0.5, z);
+      len = lerp(1.1, 0.42, front * (1 - smoothstep(0.32, 0.62, len3(ax * 0.8, y + 0.02, 0))));
+      len = Math.min(len, lerp(0.3, 1.1, smoothstep(-0.02, 0.08, muzzle)));
+      len = Math.min(len, lerp(0.22, 1.1, smoothstep(-0.01, 0.07, brow)));
+      len *= smoothstep(0.15, 0.205, len3(ax - 0.26, y - 0.03, 0));
+      len *= smoothstep(0.065, 0.14, len3(x * 0.75, (y + 0.17) * 1.1, 0));
+    }
+    const p = earParts(x, y, z, x < 0 ? -1 : 1);
+    if (p.outer < 0.06) {
+      // Bend weight only for what stands out from the face: the skin round
+      // the ear's base has to stay put, or it swells when the ear turns.
+      earW = smoothstep(-0.02, 0.16, p.ly) * (1 - smoothstep(0.02, 0.06, p.outer)) * smoothstep(0.005, 0.08, faceSDF(x, y, z)) * (x < 0 ? -1 : 1);
+      tint = (1 - smoothstep(0, 0.035, Math.abs(p.inner))) * smoothstep(0, 0.08, p.ly) * (p.outer < 0.03 ? 1 : 0);
+      len *= lerp(1, tint > 0.4 ? 0.3 : 0.5, smoothstep(0.02, 0.16, p.ly));
+    }
+    return [len, aoFrom(headScene, x, y, z, nx, ny, nz), tint, white, blush, earW];
+  }
+
+  // ---------- meshing ----------
+  // Runs a generator in ~8ms slices, so building never freezes the page.
+  // Yields via MessageChannel: no 4ms clamp, not throttled in background tabs.
   function runSliced(gen) {
     return new Promise((resolve) => {
       const ch = new MessageChannel();
@@ -334,28 +653,24 @@
     });
   }
 
-  // Generator: yields after each z-slice; returns the BufferGeometry.
-  function* surfaceNet(THREE, sdf, min, max, step, extras, aoFn) {
+  // Naive surface nets. `coat(x,y,z,nx,ny,nz)` returns the extra vertex
+  // attributes described by `attrs`. The box must enclose the whole shape.
+  function* surfaceNet(THREE, sdf, min, max, step, attrs, coat, reach = 0.25) {
     const nx = Math.ceil((max[0] - min[0]) / step) + 1;
     const ny = Math.ceil((max[1] - min[1]) / step) + 1;
     const nz = Math.ceil((max[2] - min[2]) / step) + 1;
     const at = (i, j, k) => i + nx * (j + ny * k);
     const F = new Float32Array(nx * ny * nz);
     for (let k = 0; k < nz; k++) {
-      for (let j = 0; j < ny; j++)
-        for (let i = 0; i < nx; i++) F[at(i, j, k)] = sdf(min[0] + i * step, min[1] + j * step, min[2] + k * step);
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) F[at(i, j, k)] = sdf(min[0] + i * step, min[1] + j * step, min[2] + k * step);
       yield;
     }
-
     const C = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]];
     const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
     const V = new Int32Array(nx * ny * nz).fill(-1);
-    const pos = [];
-    const nor = [];
-    const ext = [];
-    const aos = [];
+    const pos = [], nor = [], ext = [];
     const cv = new Float32Array(8);
-    const e = step * 0.25;
+    const e = step * reach;
     for (let k = 0; k < nz - 1; k++) {
       for (let j = 0; j < ny - 1; j++) {
         for (let i = 0; i < nx - 1; i++) {
@@ -384,9 +699,7 @@
             gz = sdf(x, y, z + e) - sdf(x, y, z - e);
             const gl = len3(gx, gy, gz) / (2 * e);
             if (it === 1 || gl < 1e-6) break;
-            const d = sdf(x, y, z);
-            // Newton step onto the surface, never more than half a cell.
-            const move = clamp(d / (gl * gl), -step * 0.5, step * 0.5) / (2 * e);
+            const move = clamp(sdf(x, y, z) / (gl * gl), -step * 0.5, step * 0.5) / (2 * e); // onto the surface
             x -= gx * move;
             y -= gy * move;
             z -= gz * move;
@@ -395,14 +708,11 @@
           V[at(i, j, k)] = pos.length / 3;
           pos.push(x, y, z);
           nor.push(gx / gl, gy / gl, gz / gl);
-          if (extras) ext.push(extras(x, y, z));
-          if (aoFn) aos.push(aoFn(x, y, z, gx / gl, gy / gl, gz / gl));
+          ext.push(coat(x, y, z, gx / gl, gy / gl, gz / gl));
         }
-        yield; // per row: with AO a whole slice can take longer than one frame
+        yield;
       }
-      yield;
     }
-
     const idx = [];
     const quad = (a, b, c, d, out) => {
       if (a < 0 || b < 0 || c < 0 || d < 0) return;
@@ -421,223 +731,242 @@
             quad(V[at(i - 1, j - 1, k)], V[at(i, j - 1, k)], V[at(i, j, k)], V[at(i - 1, j, k)], inA);
         }
       }
+      yield;
     }
-
-    const geo = new THREE.BufferGeometry();
+    const geo = new THREE.InstancedBufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
-    if (aoFn) geo.setAttribute("aAO", new THREE.Float32BufferAttribute(aos, 1));
-    if (extras) {
-      geo.setAttribute("aEar", new THREE.Float32BufferAttribute(ext.map((v) => v[0]), 1));
-      geo.setAttribute("aTint", new THREE.Float32BufferAttribute(ext.map((v) => v[1]), 1));
-      geo.setAttribute("aWhite", new THREE.Float32BufferAttribute(ext.map((v) => v[2] || 0), 1));
-      geo.setAttribute("aBlush", new THREE.Float32BufferAttribute(ext.map((v) => v[3] || 0), 1));
+    let o = 0;
+    for (const [name, size] of attrs) {
+      const a = new Float32Array(ext.length * size);
+      for (let i = 0; i < ext.length; i++) for (let c = 0; c < size; c++) a[i * size + c] = ext[i][o + c];
+      geo.setAttribute(name, new THREE.BufferAttribute(a, size));
+      o += size;
     }
     geo.setIndex(idx);
     return geo;
   }
 
-
-  // ---------- the sitting body ----------
-  // The cat stays sitting, so its body, legs, paws and neck can be one smooth
-  // mesh: every part is merged with a smooth minimum into a single distance
-  // field (like the head), so legs flow into the chest and haunches with no
-  // seams. Coordinates: cat root, floor at y = 0, facing +z.
-
-  // Torso in its own frame (origin at the hips, +z towards the shoulders),
-  // pitched up around the hips for the sitting pose.
-  const HIP_Y = 0.36;
-  const HIP_Z = -0.2;
-  const PITCH = -0.6;
-  const PC = Math.cos(PITCH);
-  const PS = Math.sin(PITCH);
-  function torsoPoint(lx, ly, lz) {
-    return [lx, HIP_Y + ly * PC - lz * PS, HIP_Z + ly * PS + lz * PC];
-  }
-  function torsoSDF(x, y, z) {
-    // Short and round: a well-fed cat.
-    let d = sdEll(x, y, z, 0, 0.06, 0.26, 0.42, 0.4, 0.5); // body
-    if (d < -0.12) return d; // deep inside: only the sign matters
-    d = smin(d, sdEll(x, y, z, 0, 0.1, 0.48, 0.37, 0.38, 0.28), 0.15); // chest
-    d = smin(d, sdEll(x, y, z, 0, -0.1, 0.26, 0.37, 0.3, 0.4), 0.15); // belly
-    for (let s = -1; s <= 1; s += 2) d = smin(d, sdEll(x, y, z, s * 0.24, -0.02, 0.06, 0.3, 0.36, 0.36), 0.16); // haunch: wide, so it sits pear-shaped
-    return d;
-  }
-  function sdCap(x, y, z, a, b, r) {
-    const px = x - a[0], py = y - a[1], pz = z - a[2];
-    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
-    const h = clamp((px * ux + py * uy + pz * uz) / (ux * ux + uy * uy + uz * uz), 0, 1);
-    return len3(px - ux * h, py - uy * h, pz - uz * h) - r;
-  }
-
-  // Two-bone IK in plain arrays: from joint J towards target T with bone
-  // lengths a, b, the middle joint bending towards `pole`. Returns the knee.
-  function kneeFor(J, T, a, b, pole) {
-    const v = [T[0] - J[0], T[1] - J[1], T[2] - J[2]];
-    let d = len3(v[0], v[1], v[2]) || 1e-4;
-    const dir = v.map((c) => c / d);
-    d = clamp(d, Math.abs(a - b) + 1e-3, a + b - 1e-3);
-    const cosA = (a * a + d * d - b * b) / (2 * a * d);
-    const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
-    const pd = pole[0] * dir[0] + pole[1] * dir[1] + pole[2] * dir[2];
-    const perp = [pole[0] - dir[0] * pd, pole[1] - dir[1] * pd, pole[2] - dir[2] * pd];
-    const pl = len3(perp[0], perp[1], perp[2]) || 1;
-    return [0, 1, 2].map((i) => J[i] + dir[i] * a * cosA + (perp[i] / pl) * a * sinA);
-  }
-
-  // Plush legs: short and thick, ending in big round paws. Placed once.
-  const LEGS = [];
-  for (const s of [-1, 1]) {
-    const fj = torsoPoint(s * 0.12, -0.18, 0.44);
-    const fp = [s * 0.13, 0.09, 0.37];
-    LEGS.push({ joint: fj, knee: kneeFor(fj, fp, 0.2, 0.2, [0, -0.1, -1]), paw: fp, rUp: 0.14, rLo: 0.125, k: 0.06 });
-    const hj = torsoPoint(s * 0.15, -0.2, 0.06);
-    const hp = [s * 0.24, 0.09, 0.12];
-    LEGS.push({ joint: hj, knee: kneeFor(hj, hp, 0.17, 0.17, [0, 0.35, 1]), paw: hp, rUp: 0.17, rLo: 0.13, k: 0.09 });
-  }
-  const NECK_A = torsoPoint(0, 0.14, 0.45);
-  const HEAD_POS = [0, 1.06, 0.15];
-  const NECK_B = [HEAD_POS[0], HEAD_POS[1] - 0.12, HEAD_POS[2]];
-
-  function bodySDF(x, y, z) {
-    // torso: into its frame
-    const dy = y - HIP_Y, dz = z - HIP_Z;
-    let d = torsoSDF(x, dy * PC + dz * PS, -dy * PS + dz * PC);
-    if (d < -0.12) return d;
-    d = smin(d, sdCap(x, y, z, NECK_A, NECK_B, 0.27), 0.12); // neck, under the head
-    for (const L of LEGS) {
-      let leg = sdCap(x, y, z, L.joint, L.knee, L.rUp);
-      leg = smin(leg, sdCap(x, y, z, L.knee, L.paw, L.rLo), 0.05);
-      leg = smin(leg, sdEll(x, y, z, L.paw[0], L.paw[1] - 0.01, L.paw[2] + 0.04, 0.14, 0.1, 0.18), 0.03); // paw
-      d = smin(d, leg, L.k);
+  // ---------- letters ----------
+  // A glyph's signed distance in em (inside < 0), x from the letter's origin,
+  // y up from the baseline.
+  function glyphField(ch, font) {
+    const EM = 260, PAD = 34, UP = 220, DOWN = 80;
+    const cv = document.createElement("canvas");
+    const g = cv.getContext("2d", { willReadFrequently: true });
+    const f = font.replace("SIZE", EM);
+    g.font = f;
+    const m = g.measureText(ch);
+    const W = Math.ceil(Math.max(m.width, m.actualBoundingBoxRight || 0)) + PAD * 2;
+    const H = UP + DOWN + PAD;
+    cv.width = W;
+    cv.height = H;
+    g.font = f;
+    g.fillText(ch, PAD, UP + PAD / 2);
+    const px = g.getImageData(0, 0, W, H).data;
+    // exact Euclidean distance, rows then columns (Felzenszwalb)
+    const INF = 1e9;
+    const pass = (src, n, get, set) => {
+      const v = new Int32Array(n), z = new Float64Array(n + 1), fv = new Float64Array(n);
+      for (let i = 0; i < n; i++) fv[i] = get(i);
+      let k = 0;
+      z[0] = -INF;
+      z[1] = INF;
+      for (let i = 1; i < n; i++) {
+        let s;
+        do {
+          const p = v[k];
+          s = (fv[i] + i * i - fv[p] - p * p) / (2 * i - 2 * p);
+        } while (s <= z[k] && --k > -1);
+        k++;
+        v[k] = i;
+        z[k] = s;
+        z[k + 1] = INF;
+      }
+      k = 0;
+      for (let i = 0; i < n; i++) {
+        while (z[k + 1] < i) k++;
+        set(i, (i - v[k]) * (i - v[k]) + fv[v[k]]);
+      }
+    };
+    const edt = (inside) => {
+      const d = new Float64Array(W * H);
+      for (let i = 0; i < W * H; i++) d[i] = px[i * 4 + 3] > 127 === inside ? 0 : 1e8;
+      for (let x = 0; x < W; x++) pass(d, H, (y) => d[y * W + x], (y, q) => (d[y * W + x] = q));
+      for (let y = 0; y < H; y++) pass(d, W, (x) => d[y * W + x], (x, q) => (d[y * W + x] = q));
+      return d;
+    };
+    const toIn = edt(true), toOut = edt(false);
+    let F = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) F[i] = Math.sqrt(toIn[i]) - Math.sqrt(toOut[i]);
+    for (let it = 0; it < 3; it++) {
+      // soften the pixel steps
+      const G = F.slice();
+      for (let y = 1; y < H - 1; y++)
+        for (let x = 1; x < W - 1; x++) {
+          const i = y * W + x;
+          G[i] = (F[i] * 4 + (F[i - 1] + F[i + 1] + F[i - W] + F[i + W]) * 2 + F[i - W - 1] + F[i - W + 1] + F[i + W - 1] + F[i + W + 1]) / 16;
+        }
+      F = G;
     }
-    return Math.max(d, -y); // sit flat on the floor
+    const at = (x, y) => {
+      const u = clamp(x * EM + PAD - 0.5, 0, W - 1.001), v = clamp(UP + PAD / 2 - y * EM - 0.5, 0, H - 1.001);
+      const i = u | 0, j = v | 0, a = u - i, b = v - j, k = j * W + i;
+      return ((F[k] * (1 - a) + F[k + 1] * a) * (1 - b) + (F[k + W] * (1 - a) + F[k + W + 1] * a) * b) / EM;
+    };
+    return { at, width: m.width / EM, blank: !px.some((_, i) => i % 4 === 3 && px[i] > 127) };
+  }
+  // Extruded with generous rounded edges; z from -LETTER_D to LETTER_D.
+  const LETTER_D = 0.27;
+  const LETTER_R = 0.05;
+  function letterSDF(field) {
+    return (x, y, z) => {
+      const a = field.at(x, y) + LETTER_R;
+      const b = Math.abs(z) - LETTER_D + LETTER_R;
+      return Math.min(Math.max(a, b), 0) + Math.hypot(Math.max(a, 0), Math.max(b, 0)) - LETTER_R;
+    };
   }
 
-  // Ambient occlusion from the distance fields: step out along the normal and
-  // see how much nearby surface there is. The scene for the body includes the
-  // head (roughly) and the floor; the head's includes the body and the floor.
-  const HEAD_S = 0.8; // must match HEAD_SCALE in mount()
-  function aoFrom(scene, x, y, z, nx, ny, nz) {
-    let occ = 0, sca = 1;
-    for (let i = 1; i <= 5; i++) {
-      const h = 0.025 * i;
-      occ += (h - scene(x + nx * h, y + ny * h, z + nz * h)) * sca;
-      sca *= 0.7;
-    }
-    return clamp(1 - 3 * occ, 0, 1);
-  }
-  const headApprox = (x, y, z) => sdEll(x, y, z, HEAD_POS[0], HEAD_POS[1], HEAD_POS[2], 0.72 * HEAD_S, 0.6 * HEAD_S, 0.6 * HEAD_S);
-  const bodyScene = (x, y, z) => Math.min(bodySDF(x, y, z), headApprox(x, y, z), y);
-  const bodyAO = (x, y, z, nx, ny, nz) => aoFrom(bodyScene, x, y, z, nx, ny, nz);
-  // head mesh is built in head space (scaled by HEAD_S about HEAD_POS)
-  function headScene(lx, ly, lz) {
-    const rx = HEAD_POS[0] + lx * HEAD_S, ry = HEAD_POS[1] + ly * HEAD_S, rz = HEAD_POS[2] + lz * HEAD_S;
-    return Math.min(headSDF(lx, ly, lz), bodySDF(rx, ry, rz) / HEAD_S, ry / HEAD_S);
-  }
-  const headAO = (x, y, z, nx, ny, nz) => aoFrom(headScene, x, y, z, nx, ny, nz);
-
-  function mount(avatar, opts) {
+  // ---------- mount ----------
+  // opts: accent; poster / ball / hit / links elements; layout() -> where the
+  // cat sits, the ball rests and each letter is, in poster pixels; chars and
+  // letters (their elements); backdrop: the element to draw the sky in.
+  function mount(opts) {
     const THREE = window.THREE;
-    if (!THREE || !avatar) return false;
-    opts = opts || {};
-
+    if (!THREE) return false;
     let renderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "low-power" });
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
     } catch (err) {
       return false;
     }
-
+    const { poster, backdrop, ball: ballBtn, hit, links, layout } = opts;
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const canHover = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
     const accent = new THREE.Color(opts.accent || "#FF7A1A");
-    const violet = new THREE.Color("#6F63FF");
     const V3 = THREE.Vector3;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const v3 = (a) => new V3(a[0], a[1], a[2]);
 
-    // ---------- renderer / camera ----------
     const canvas = renderer.domElement;
     canvas.className = "cat3d-canvas";
-    canvas.tabIndex = 0;
-    canvas.setAttribute("role", "button");
-    canvas.setAttribute("aria-label", "แมวดำ — กดเพื่อลูบหัว");
-    canvas.title = "ลูบ · คลิก";
-    avatar.appendChild(canvas);
-    renderer.setPixelRatio(dpr);
+    canvas.setAttribute("aria-hidden", "true");
+    poster.appendChild(canvas);
     renderer.setClearColor(0x000000, 0);
+    // supersampled on ordinary screens: fur is made of very small things
+    let dpr = clamp(window.devicePixelRatio || 1, 1.5, 2);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 60);
-    camera.position.set(0, 2.58, 7.0); // framed for the 300px canvas
-    camera.lookAt(0, 1.0, 0);
+    const FOV = 20;
+    const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 100);
 
+    // ---------- layout: world units <-> poster pixels ----------
+    // The cat's root is the world origin, at the perch the page reports. The
+    // camera looks straight ahead; at z = REF one unit is `unit` pixels.
+    // REF is the front face of the letters, which so line up with the page's.
+    const REF = 0.5;
+    const view = { ox: 0, oy: 0, unit: 100, px: 0, py: 0 };
+    const eye0 = new V3(); // the camera at rest; it slides with the pointer
+    const slide = { x: 0, y: 0 };
+    function aim() {
+      // Off-axis: move the eye, keep the z = REF plane where it was.
+      camera.position.set(eye0.x + slide.x, eye0.y + slide.y, eye0.z);
+      const half = Math.tan((FOV * Math.PI) / 360) * (eye0.z - REF);
+      camera.updateProjectionMatrix();
+      camera.projectionMatrix.elements[8] = -slide.x / (half * camera.aspect);
+      camera.projectionMatrix.elements[9] = -slide.y / half;
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    }
+    const ballHome = new V3();
+    let ballR = 0.12;
+    function worldAt(px, py, z, out) {
+      const k = (eye0.z - z) / (eye0.z - REF);
+      out.x = eye0.x + ((px - view.px) / view.unit - eye0.x) * k;
+      out.y = eye0.y + ((view.py - py) / view.unit - eye0.y) * k;
+      out.z = z;
+      return out;
+    }
     function resize() {
-      const w = canvas.clientWidth || 300;
-      const h = canvas.clientHeight || 300;
+      const l = layout();
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      if (!w || !h) return;
+      renderer.setPixelRatio(dpr);
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
-      camera.updateProjectionMatrix();
+      view.ox = canvas.offsetLeft;
+      view.oy = canvas.offsetTop;
+      view.unit = l.em * 0.94;
+      view.px = l.perchX;
+      view.py = l.perchY;
+      const dist = h / view.unit / (2 * Math.tan((FOV * Math.PI) / 360));
+      eye0.set((view.ox + w / 2 - l.perchX) / view.unit, (l.perchY - view.oy - h / 2) / view.unit, REF + dist);
+      aim();
+      worldAt(l.ballX, l.ballY, REF, ballHome);
+      ballR = l.ballR / view.unit;
+      placeLetters(l);
+      // the sun, well behind everything
+      worldAt(l.perchX, l.perchY - 1.02 * l.em, SUN_Z, sunAt);
+      const sunR = (0.93 * l.em) / view.unit * ((eye0.z - SUN_Z) / (eye0.z - REF));
+      sun.position.copy(sunAt);
+      sun.scale.setScalar(sunR * 2 * 1.08);
+      sunMat.uniforms.uPx.value = 1.2 / (0.93 * l.em * dpr);
+      letterShared.uSun.value.set(sunAt.x, sunAt.y, -1.3);
+      sizeSky(l);
+      const u = view.unit;
+      hit.style.cssText = `left:${l.perchX - 0.68 * u}px;top:${l.perchY - 1.85 * u}px;width:${1.36 * u}px;height:${1.85 * u}px`;
     }
-    resize();
-    if (window.ResizeObserver) new ResizeObserver(resize).observe(canvas);
 
     // ---------- materials ----------
-    const light = new V3(-0.45, 0.75, 0.5).normalize();
-    const shaded = (base, rimK, rim2K = 0.45, extra) =>
+    const light = new V3(-0.42, 0.62, 0.66).normalize();
+    const MAX_SHELLS = 24;
+    let shells = canHover ? 22 : 14;
+    const shared = {
+      uShells: { value: shells },
+      uSway: { value: new V3() },
+      uFur: { value: 0.054 },
+      uBase: { value: new THREE.Color("#151113") },
+      uRim: { value: accent.clone().lerp(new THREE.Color("#FFC27A"), 0.25) },
+      uRim2: { value: new THREE.Color("#5A4A8C") },
+      uLight: { value: light },
+      uCard: { value: new THREE.Color(0, 0, 0) },
+      uCardDir: { value: new V3(0.9, 0, 0.45).normalize() },
+    };
+    const furMat = (kind, uniforms) =>
       new THREE.ShaderMaterial({
-        uniforms: Object.assign(
-          {
-            uObjScale: { value: 1 },
-            uBase: { value: new THREE.Color(base) },
-            uRim: { value: accent },
-            uRim2: { value: violet.clone().multiplyScalar(rim2K) },
-            uRimK: { value: rimK },
-            uLight: { value: light },
-          },
-          extra && extra.uniforms
-        ),
-        defines: (extra && extra.defines) || {},
+        uniforms: Object.assign({}, shared, { uObj: { value: 1 } }, uniforms),
+        defines: { [kind]: "" },
         vertexShader: FUR_VERT,
         fragmentShader: FUR_FRAG,
       });
-    // One fur look for the whole cat: body, tail and head share these values,
-    // so no part reads as a different material.
-    const FUR = "#17110E";
-    const FUR_RIM = 0.8;
-    const FUR_RIM2 = 0.45;
-    const furMat = shaded(FUR, FUR_RIM, FUR_RIM2);
-    furMat.side = THREE.DoubleSide; // the tail tube is open where it starts inside the body
-    const bodyMat = shaded(FUR, FUR_RIM, FUR_RIM2, { defines: { USE_AO: "" } });
-    const HEAD_SCALE = 0.8;
-    const headMat = shaded(FUR, FUR_RIM, FUR_RIM2, {
-      defines: { USE_TINT: "", USE_EARS: "", USE_AO: "" },
-      uniforms: {
-        uTint: { value: new THREE.Color("#E58E9F") },
-        uWhite: { value: new THREE.Color("#EDE6DF") },
-        uBlushCol: { value: new THREE.Color("#FF7F9C") },
-        uBlush: { value: 0 },
-        uEarL: { value: new THREE.Vector2() },
-        uEarR: { value: new THREE.Vector2() },
-        uPivL: { value: new V3(-EAR_BASE[0], EAR_BASE[1], EAR_BASE[2]) },
-        uPivR: { value: new V3(EAR_BASE[0], EAR_BASE[1], EAR_BASE[2]) },
-      },
+    const bodyMat = furMat("BODY", { uLean: { value: new THREE.Vector2() }, uBreath: { value: 0 }, uHip: { value: new V3(0, 0.15, -0.15) } });
+    const tailMat = furMat("TAIL", { uFur: { value: 0.05 } });
+    const headMat = furMat("HEAD", {
+      uObj: { value: HEAD_SCALE },
+      uFur: { value: 0.054 / HEAD_SCALE },
+      uTint: { value: new THREE.Color("#E58E9F") },
+      uWhite: { value: new THREE.Color("#F0E8E0") },
+      uBlushCol: { value: new THREE.Color("#FF7F9C") },
+      uBlush: { value: 0 },
+      uEarL: { value: new THREE.Vector2() },
+      uEarR: { value: new THREE.Vector2() },
+      uPivot: { value: v3(EAR_BASE) },
     });
-    headMat.uniforms.uObjScale.value = HEAD_SCALE; // same noise size as the body
-    const lidMat = shaded(FUR, FUR_RIM, FUR_RIM2);
-    lidMat.uniforms.uObjScale.value = HEAD_SCALE * 0.45;
-    lidMat.side = THREE.DoubleSide;
-    const collarMat = shaded(accent.clone().multiplyScalar(0.75), 0.5, 0.2);
-    const bellMat = shaded("#D9A93A", 0.7, 0.2);
-    const noseMat = shaded("#E8909E", 0.2, 0.1);
+    const skin = (base, gloss, defines, rim) =>
+      new THREE.ShaderMaterial({
+        uniforms: { uBase: { value: new THREE.Color(base) }, uRim: rim ? { value: new THREE.Color(rim) } : shared.uRim, uGloss: { value: gloss }, uLight: { value: light }, uCard: shared.uCard, uCardDir: shared.uCardDir, uTurn: { value: new THREE.Matrix3() } },
+        defines: defines || {},
+        vertexShader: SKIN_VERT,
+        fragmentShader: SKIN_FRAG,
+        side: THREE.DoubleSide,
+      });
+    const lidMat = furMat("LID", { uObj: { value: HEAD_SCALE }, uFur: { value: 0.05 } });
+    const collarMat = skin(accent.clone().multiplyScalar(0.92), 0.15);
     const eyeMat = new THREE.ShaderMaterial({
-      uniforms: { uPupil: { value: new THREE.Vector2() }, uPupilW: { value: 0.5 }, uPupilH: { value: 0.5 }, uR: { value: 0.15 } },
-      vertexShader: EYE_VERT,
+      uniforms: { uPupil: { value: new THREE.Vector2() }, uPupilR: { value: 0.5 }, uR: { value: 0.15 }, uLidShade: { value: 0 }, uCard: shared.uCard },
+      vertexShader: SKIN_VERT,
       fragmentShader: EYE_FRAG,
     });
-    const happyEyeMat = new THREE.MeshBasicMaterial({ color: "#FFD23F" });
-    const mouthMat = new THREE.MeshBasicMaterial({ color: "#3A2A26" });
 
+    // ---------- scene graph ----------
     const add = (parent, geo, mat, pos, scale, rot) => {
       const m = new THREE.Mesh(geo, mat);
       if (pos) m.position.set(pos[0], pos[1], pos[2]);
@@ -647,333 +976,639 @@
       return m;
     };
     const sphere = (r, w = 28, h = 20) => new THREE.SphereGeometry(r, w, h);
-
-    // ---------- floor shadow ----------
-    const shadowMat = new THREE.MeshBasicMaterial({
-      map: canvasTexture(THREE, 128, (g, s) => {
-        const grd = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-        grd.addColorStop(0, "rgba(0,0,0,0.75)");
-        grd.addColorStop(0.5, "rgba(0,0,0,0.4)");
-        grd.addColorStop(1, "rgba(0,0,0,0)");
-        g.fillStyle = grd;
-        g.fillRect(0, 0, s, s);
-      }),
-      transparent: true,
-      depthWrite: false,
-    });
-    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.6), shadowMat);
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = 0.005;
-    scene.add(shadow);
-
-    // ---------- the cat ----------
-    const cat = new THREE.Group(); // root on the floor: hop
+    const cat = new THREE.Group(); // hop, squash
     scene.add(cat);
-    const body = new THREE.Group(); // breathing (scaled about the floor)
-    cat.add(body);
-    const bodyMesh = new THREE.Mesh(new THREE.BufferGeometry(), bodyMat); // filled once built
-    body.add(bodyMesh);
 
-    // Collar round the neck, with a little bell.
-    const collar = new THREE.Group();
-    add(collar, new THREE.TorusGeometry(0.285, 0.03, 10, 48), collarMat, null, null, [Math.PI / 2, 0, 0]);
-    const bell = new THREE.Group();
-    bell.position.set(0, -0.02, 0.295);
-    add(bell, sphere(0.055, 18, 12), bellMat, [0, -0.05, 0]);
-    collar.add(bell);
-    const neckDir = new V3(NECK_B[0] - NECK_A[0], NECK_B[1] - NECK_A[1], NECK_B[2] - NECK_A[2]);
-    collar.position.set(NECK_A[0], NECK_A[1], NECK_A[2]).addScaledVector(neckDir, 0.45);
-    collar.quaternion.setFromUnitVectors(new V3(0, 1, 0), neckDir.clone().normalize());
-    body.add(collar);
+    // ---- sun ----
+    const SUN_Z = -2.6;
+    const sunAt = new V3();
+    const warm = (k, l) => accent.clone().offsetHSL(k, 0, l);
+    const sunMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uUp: { value: 0 }, uPx: { value: 0.005 }, uHot: { value: new THREE.Color("#FFC66B") }, uMid: { value: warm(0, 0) }, uLow: { value: warm(-0.03, -0.12) } },
+      vertexShader: QUAD_VERT,
+      fragmentShader: SUN_FRAG,
+      // blended, but drawn first with the solid things ("transparent" ones go last)
+      blending: THREE.CustomBlending,
+      blendSrcAlpha: THREE.OneFactor,
+      depthWrite: false,
+      depthTest: false,
+    });
+    const sun = add(scene, new THREE.PlaneGeometry(1, 1), sunMat);
+    sun.renderOrder = -10;
 
-    // Head (pivot at its centre): big and round, it's that kind of cat.
+    // ---- sky: a second, tiny canvas behind the whole page ----
+    const sky = (() => {
+      const cv = document.createElement("canvas");
+      cv.className = "sky";
+      cv.setAttribute("aria-hidden", "true");
+      const gl = cv.getContext("webgl", { antialias: false, alpha: false, powerPreference: "low-power" });
+      if (!gl) return null;
+      const make = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        return s;
+      };
+      const prog = gl.createProgram();
+      gl.attachShader(prog, make(gl.VERTEX_SHADER, "attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }"));
+      gl.attachShader(prog, make(gl.FRAGMENT_SHADER, SKY_FRAG));
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+      gl.useProgram(prog);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.bindAttribLocation(prog, 0, "p");
+      gl.vertexAttribPointer(gl.getAttribLocation(prog, "p"), 2, gl.FLOAT, false, 0, 0);
+      const u = (n) => gl.getUniformLocation(prog, n);
+      return { cv, gl, uRes: u("uRes"), uSun: u("uSun"), uTime: u("uTime"), uUp: u("uUp"), sun: [0, 0, 1], frame: 0 };
+    })();
+    if (sky) backdrop.prepend(sky.cv);
+    function sizeSky(l) {
+      if (!sky) return;
+      const K = 0.3; // it's all soft: a third of the pixels is plenty
+      const r = sky.cv.getBoundingClientRect(), p = poster.getBoundingClientRect();
+      sky.cv.width = Math.max(2, Math.round(r.width * K));
+      sky.cv.height = Math.max(2, Math.round(r.height * K));
+      sky.gl.viewport(0, 0, sky.cv.width, sky.cv.height);
+      sky.sun = [(p.left - r.left + l.perchX) * K, (p.top - r.top + l.perchY - 1.02 * l.em) * K, 0.93 * l.em * K];
+      sky.frame = 0;
+    }
+    function drawSky(t, up) {
+      if (!sky || sky.frame++ % 2) return; // every other frame
+      const g = sky.gl;
+      const k = (eye0.z - SUN_Z) / (eye0.z - REF) - 1; // slides with the sun
+      g.uniform2f(sky.uRes, sky.cv.width, sky.cv.height);
+      g.uniform3f(sky.uSun, sky.sun[0] + slide.x * k * view.unit * 0.3 * 0.7, sky.sun[1] - slide.y * k * view.unit * 0.3 * 0.7, sky.sun[2]);
+      g.uniform1f(sky.uTime, t);
+      g.uniform1f(sky.uUp, up);
+      g.drawArrays(g.TRIANGLES, 0, 3);
+    }
+
+    // ---- letters ----
+    const SPHERES = 8;
+    const spheres = Array.from({ length: SPHERES }, () => new THREE.Vector4(0, -50, 0, 0.1));
+    const letterShared = {
+      uS: { value: spheres },
+      uBase: { value: new THREE.Color("#FFF1DF") },
+      uRim: { value: accent.clone().lerp(new THREE.Color("#FFB060"), 0.2) },
+      uLight: { value: light },
+      uSun: { value: new V3() },
+      uSunUp: { value: 0 },
+      uCard: shared.uCard,
+      uCardDir: shared.uCardDir,
+    };
+    const letterMat = new THREE.ShaderMaterial({ uniforms: letterShared, defines: { SPHERES }, vertexShader: LETTER_VERT, fragmentShader: LETTER_FRAG });
+    const letters = []; // { mesh, x, q (squash), v, lift, lv, tilt, tv, perch }
+    let emUnits = 1; // one em in world units
+    function placeLetters(l) {
+      emUnits = l.em / view.unit;
+      const base = (view.py - l.baseline) / view.unit;
+      l.letters.forEach((d, i) => {
+        const L = letters[i];
+        if (!L) return;
+        L.x = (d.x + d.w / 2 - view.px) / view.unit;
+        L.half = d.w / 2 / view.unit;
+        L.base = base;
+        L.perch = d.perch;
+      });
+    }
+    function moveLetters(dt) {
+      for (let i = 0; i < letters.length; i++) {
+        const L = letters[i];
+        const near = ((letters[i - 1] || L).q + (letters[i + 1] || L).q) / 2 - L.q;
+        L.v += (-(L.q - (L.perch && entered ? 0.012 : 0)) * 260 - L.v * 11 + near * 60) * dt;
+        L.q += L.v * dt;
+        L.lv += (-L.lift * 170 - L.lv * 9) * dt;
+        L.lift += L.lv * dt;
+        L.tv += (-L.tilt * 150 - L.tv * 8) * dt;
+        L.tilt += L.tv * dt;
+        const m = L.mesh;
+        m.position.set(L.x, L.base + L.lift, REF - LETTER_D * emUnits);
+        m.scale.set(emUnits * (1 + L.q * 0.45), emUnits * (1 - L.q), emUnits);
+        m.rotation.set(L.lift * -0.5, 0, L.tilt);
+      }
+    }
+    // How far the perch has sunk: what the cat rides on.
+    function perchDrop() {
+      let d = 0, n = 0;
+      for (const L of letters) if (L.perch) [d, n] = [d + L.q * -L.base - L.lift, n + 1];
+      return n ? d / n : 0;
+    }
+    opts.letters.forEach((el, i) => {
+      const nudge = (k) => {
+        const L = letters[i];
+        if (!L || reduceMotion) return;
+        L.lv += 0.9 * k;
+        L.v -= 0.8 * k;
+        L.tv += rand(-0.9, 0.9) * k;
+        start();
+      };
+      el.addEventListener("pointerenter", () => nudge(L_PERCH(i) ? 0.35 : 1));
+      el.addEventListener("pointerdown", () => nudge(L_PERCH(i) ? 0.6 : 2));
+    });
+    const L_PERCH = (i) => letters[i] && letters[i].perch;
+
+    // Furry meshes are drawn `shells` times over.
+    const furry = [];
+    const shellIds = new Float32Array(MAX_SHELLS).map((_, i) => i);
+    function addFur(parent, geo, mat) {
+      geo.setAttribute("aShell", new THREE.InstancedBufferAttribute(shellIds, 1));
+      geo.instanceCount = shells;
+      const m = new THREE.Mesh(geo, mat);
+      m.frustumCulled = false; // vertices move in the shader
+      parent.add(m);
+      furry.push(m);
+      return m;
+    }
+    function setShells(n) {
+      shells = n;
+      shared.uShells.value = n;
+      for (const m of furry) m.geometry.instanceCount = n;
+    }
+
     const head = new THREE.Group();
     head.scale.setScalar(HEAD_SCALE);
     cat.add(head);
-    const headMesh = new THREE.Mesh(new THREE.BufferGeometry(), headMat);
-    head.add(headMesh);
 
-    // Eyes: big and round, with an upper lid that does most of the acting
-    // (smug half-lid, wide, slow blink, sleepy).
+    // What the pointer can touch: rough stand-ins, never drawn.
+    const ghost = new THREE.MeshBasicMaterial();
+    const touchHead = add(head, sphere(1, 16, 12), ghost, [0, 0.03, 0], [0.8, 0.68, 0.68]);
+    const touchBody = add(cat, sphere(1, 16, 12), ghost, [0, 0.42, 0.06], [0.64, 0.52, 0.62]);
+    touchHead.visible = touchBody.visible = false;
+
+    // Eyes: big and round, with an upper lid that does most of the acting.
     const EYE_R = 0.15;
-    const eyeGroups = [];
-    const lids = [];
-    const happyEyes = [];
+    const eyes = [], lids = [], happyEyes = [], shutLines = [];
+    const shutMat = new THREE.MeshBasicMaterial({ color: "#8A6A55" });
     const irisGeo = sphere(EYE_R, 40, 24);
-    const lidGeo = new THREE.SphereGeometry(EYE_R * 1.1, 40, 16, 0, Math.PI * 2, 0, Math.PI / 2);
+    const lidShape = new THREE.SphereGeometry(EYE_R * 1.08, 40, 18, 0, Math.PI * 2, 0, Math.PI / 2);
+    const lidFur = () => {
+      // short fur, none on the very edge
+      const g = new THREE.InstancedBufferGeometry();
+      g.index = lidShape.index;
+      const n = lidShape.attributes.position.count;
+      g.setAttribute("position", lidShape.attributes.position);
+      g.setAttribute("normal", lidShape.attributes.normal);
+      const len = new Float32Array(n);
+      for (let i = 0; i < n; i++) len[i] = 0.42 * smoothstep(0, 0.35, lidShape.attributes.position.getY(i) / EYE_R);
+      g.setAttribute("aLen", new THREE.BufferAttribute(len, 1));
+      g.setAttribute("aAO", new THREE.BufferAttribute(new Float32Array(n).fill(0.9), 1));
+      return g;
+    };
+    const happyMat = new THREE.MeshBasicMaterial({ color: "#FFD23F" });
+    const lineMat = new THREE.MeshBasicMaterial({ color: "#3A2A26" });
     for (const s of [-1, 1]) {
       const eye = new THREE.Group();
-      eye.position.set(s * 0.26, 0.03, 0.52);
+      eye.position.set(s * 0.26, 0.03, 0.53);
       eye.rotation.set(0, s * 0.3, 0);
-      const scaled = new THREE.Group();
-      scaled.scale.set(1, 1, 0.45);
-      eye.add(scaled);
-      add(scaled, irisGeo, eyeMat);
-      lids.push(add(scaled, lidGeo, lidMat));
+      const flat = new THREE.Group();
+      flat.scale.set(1, 1, 0.45);
+      eye.add(flat);
+      add(flat, irisGeo, eyeMat);
+      lids.push(addFur(flat, lidFur(), lidMat));
       head.add(eye);
-      eyeGroups.push(eye);
-      const arc = add(head, new THREE.TorusGeometry(0.11, 0.028, 10, 28, Math.PI), happyEyeMat, [s * 0.26, 0.01, 0.6], null, [0, s * 0.3, 0]);
+      eyes.push(eye);
+      const arc = add(head, new THREE.TorusGeometry(0.11, 0.027, 10, 28, Math.PI), happyMat, [s * 0.26, 0, 0.6], null, [0, s * 0.3, 0]);
+      for (const e of [0, Math.PI]) add(arc, sphere(0.027, 12, 8), happyMat, [Math.cos(e) * 0.11, 0, 0]); // round ends
       arc.visible = false;
       happyEyes.push(arc);
+      const shut = add(eye, new THREE.TorusGeometry(0.1, 0.0095, 8, 26, Math.PI * 0.8), shutMat, [0, 0.04, 0.066], null, [0, 0, Math.PI * 1.1]);
+      shutLines.push(shut);
     }
-    add(head, sphere(0.055, 18, 12), noseMat, [0, -0.115, 0.6], [1.35, 0.85, 0.8]);
-    const mouthGeo = new THREE.TorusGeometry(0.045, 0.011, 6, 16, Math.PI);
-    const mouthLines = [-1, 1].map((s) => add(head, mouthGeo, mouthMat, [s * 0.045, -0.19, 0.605], null, [0, 0, Math.PI]));
-    // Open mouth: a dark oval with a pink tongue, scaled open for yawns and
-    // sneezes (0 = shut).
-    const mouthOpen = new THREE.Group();
-    mouthOpen.position.set(0, -0.215, 0.6);
+    // Nose: a soft upside-down triangle with two nostrils.
+    const noseMat = skin("#EC94A2", 0.55);
+    const nose = new THREE.Group();
+    nose.position.set(0, -0.112, 0.602);
+    nose.scale.set(1.18, 1.1, 1);
+    head.add(nose);
+    {
+      const shape = new THREE.Shape();
+      shape.moveTo(0, -0.05);
+      shape.bezierCurveTo(-0.02, -0.05, -0.062, -0.004, -0.066, 0.018);
+      shape.bezierCurveTo(-0.068, 0.042, -0.03, 0.042, 0, 0.036);
+      shape.bezierCurveTo(0.03, 0.042, 0.068, 0.042, 0.066, 0.018);
+      shape.bezierCurveTo(0.062, -0.004, 0.02, -0.05, 0, -0.05);
+      add(nose, new THREE.ExtrudeGeometry(shape, { depth: 0.008, bevelEnabled: true, bevelThickness: 0.026, bevelSize: 0.014, bevelSegments: 8, curveSegments: 16 }), noseMat, [0, 0, -0.018]);
+      for (const s of [-1, 1]) add(nose, sphere(0.0105, 10, 8), lineMat, [s * 0.036, -0.004, 0.012], [1.2, 0.75, 0.6], [0, 0, s * -0.5]);
+    }
+    const mouthLines = [-1, 1].map((s) => {
+      const m = add(head, new THREE.TorusGeometry(0.045, 0.0105, 8, 18, Math.PI), lineMat, [s * 0.045, -0.185, 0.612], null, [0, 0, Math.PI]);
+      add(m, sphere(0.0105, 8, 6), lineMat, [s * -0.045, 0, 0]);
+      return m;
+    });
+    const mouthOpen = new THREE.Group(); // yawns, meows, sneezes
+    mouthOpen.position.set(0, -0.215, 0.605);
     add(mouthOpen, sphere(0.1, 24, 16), new THREE.MeshBasicMaterial({ color: "#2A1213" }), null, [0.8, 1.2, 0.3]);
-    add(mouthOpen, sphere(0.06, 20, 12), new THREE.MeshBasicMaterial({ color: "#E8798C" }), [0, -0.05, 0.02], [1.1, 0.7, 0.5]);
-    mouthOpen.scale.setScalar(0.001);
+    add(mouthOpen, sphere(0.06, 20, 12), new THREE.MeshBasicMaterial({ color: "#E8798C" }), [0, -0.055, 0.02], [1.1, 0.7, 0.5]);
     mouthOpen.visible = false;
     head.add(mouthOpen);
 
-    // Sunglasses (Konami code). Every part sits in one plane in front of the
-    // face, so nothing z-fights: each frame ring wraps its lens's rim (the lens
-    // is a thin disc centred on the ring's plane), the bridge's ends are buried
-    // in both rings, and the arms run back from the rings into the head.
+    // Whiskers: tapered tubes, starting just under the skin.
+    const whiskerMat = new THREE.MeshBasicMaterial({ color: "#F4EEE8", transparent: true, opacity: 0.9 });
+    const whiskers = [];
+    for (const s of [-1, 1]) {
+      const side = new THREE.Group();
+      side.position.set(s * 0.2, -0.17, 0.545);
+      head.add(side);
+      whiskers.push(side);
+      for (const k of [-1, 0, 1]) {
+        const curve = new THREE.QuadraticBezierCurve3(new V3(0, k * 0.035, 0), new V3(s * 0.42, 0.08 + k * 0.07, -0.01), new V3(s * 0.84, 0.01 + k * 0.14, -0.14));
+        const SEG = 18, RAD = 5;
+        const geo = new THREE.TubeGeometry(curve, SEG, 0.0085, RAD, false);
+        const p = geo.attributes.position;
+        for (let i = 0; i <= SEG; i++) {
+          const c = curve.getPointAt(i / SEG);
+          const t = 1 - 0.8 * (i / SEG);
+          for (let j = 0; j <= RAD; j++) {
+            const n = i * (RAD + 1) + j;
+            p.setXYZ(n, c.x + (p.getX(n) - c.x) * t, c.y + (p.getY(n) - c.y) * t, c.z + (p.getZ(n) - c.z) * t);
+          }
+        }
+        side.add(new THREE.Mesh(geo, whiskerMat));
+      }
+    }
+
+    // Sunglasses (Konami code), all in one plane in front of the face.
     const shades = new THREE.Group();
-    const lensMat = shaded('#0B0909', 0.9, 0.6);
-    const glintMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.55 });
-    const GZ = 0.645; // the glasses' plane
-    const LX = 0.25, LY = 0.03, RX = 0.17, RY = 0.13; // lens centre / half-size
+    const lensMat = skin("#0B0909", 0.9);
+    const glintMat = new THREE.MeshBasicMaterial({ color: "#FFFFFF", transparent: true, opacity: 0.55 });
+    const GZ = 0.655;
     const bar = (a, b, r) => {
       const d = new V3().subVectors(b, a);
       const m = add(shades, new THREE.CylinderGeometry(r, r, d.length(), 10), collarMat);
       m.position.addVectors(a, b).multiplyScalar(0.5);
       m.quaternion.setFromUnitVectors(new V3(0, 1, 0), d.normalize());
-      return m;
     };
     for (const s of [-1, 1]) {
-      add(shades, sphere(1, 32, 16), lensMat, [s * LX, LY, GZ], [RX, RY, 0.035]);
-      // accent frame, so the glasses read on a black face
-      add(shades, new THREE.TorusGeometry(1, 0.11, 10, 48), collarMat, [s * LX, LY, GZ], [RX, RY, RX]);
-      add(shades, sphere(0.03, 12, 8), glintMat, [s * LX - 0.06, LY + 0.045, GZ + 0.036], [1.6, 0.6, 0.3]);
-      // arm: from the outer edge of the frame back into the head
-      bar(new V3(s * (LX + RX - 0.01), LY + 0.03, GZ), new V3(s * 0.52, LY + 0.08, 0.12), 0.014);
+      add(shades, sphere(1, 32, 16), lensMat, [s * 0.25, 0.03, GZ], [0.17, 0.13, 0.035]);
+      add(shades, new THREE.TorusGeometry(1, 0.11, 10, 48), collarMat, [s * 0.25, 0.03, GZ], [0.17, 0.13, 0.17]);
+      add(shades, sphere(0.03, 12, 8), glintMat, [s * 0.25 - 0.06, 0.075, GZ + 0.036], [1.6, 0.6, 0.3]);
+      bar(new V3(s * 0.41, 0.06, GZ), new V3(s * 0.56, 0.11, 0.12), 0.014);
     }
-    // bridge, a little longer than the gap so its ends sit inside the frames
-    bar(new V3(-(LX - RX) - 0.02, LY + 0.03, GZ), new V3(LX - RX + 0.02, LY + 0.03, GZ), 0.017);
+    bar(new V3(-0.1, 0.06, GZ), new V3(0.1, 0.06, GZ), 0.017);
     shades.visible = false;
     head.add(shades);
-    // Whiskers: thin tapered tubes rather than 1px lines, so they keep the
-    // same weight on every screen and pixel density.
-    const whiskerMat = new THREE.MeshBasicMaterial({ color: "#F4EEE8", transparent: true, opacity: 0.85 });
-    for (const s of [-1, 1]) {
-      for (const k of [-1, 0, 1]) {
-        const curve = new THREE.QuadraticBezierCurve3(
-          new V3(s * 0.2, -0.17 + k * 0.035, 0.545), // just under the skin: no blunt tube end showing
-          new V3(s * 0.62, -0.1 + k * 0.07, 0.52),
-          new V3(s * 1.0, -0.14 + k * 0.13, 0.38)
-        );
-        const SEG = 16, RAD = 5;
-        const geo = new THREE.TubeGeometry(curve, SEG, 0.012, RAD, false);
-        const pos = geo.attributes.position;
-        for (let i = 0; i <= SEG; i++) {
-          const c = curve.getPointAt(i / SEG);
-          const taper = 1 - 0.75 * (i / SEG);
-          for (let j = 0; j <= RAD; j++) {
-            const n = i * (RAD + 1) + j;
-            pos.setXYZ(n, c.x + (pos.getX(n) - c.x) * taper, c.y + (pos.getY(n) - c.y) * taper, c.z + (pos.getZ(n) - c.z) * taper);
-          }
-        }
-        head.add(new THREE.Mesh(geo, whiskerMat));
+
+    // Collar: a strap that follows the chest, found by marching out from the
+    // neck to the coat in a tilted plane, with a bell at the front.
+    const COLLAR = [0, 0.68, 0.12]; // its pivot; the pieces are placed around it
+    const collar = new THREE.Group();
+    cat.add(collar);
+    {
+      const c = COLLAR;
+      const pts = [];
+      let front = null;
+      for (let i = 0; i < 40; i++) {
+        const a = (i / 40) * Math.PI * 2;
+        const d = [Math.sin(a), -Math.cos(a) * 0.3, Math.cos(a)];
+        let t = 0.1;
+        while (t < 1 && bodySDF(c[0] + d[0] * t, c[1] + d[1] * t, c[2] + d[2] * t) < 0.05) t += 0.006; // on top of the coat, not in it
+        pts.push(new V3(d[0] * t, d[1] * t, d[2] * t));
+        if (i === 0) front = pts[0].clone();
       }
+      add(collar, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 90, 0.034, 10, true), collarMat);
+      const bell = new THREE.Group();
+      bell.position.copy(front);
+      add(bell, sphere(0.078, 24, 16), skin("#E9B13C", 0.8), [0, -0.075, 0.035]);
+      add(bell, new THREE.TorusGeometry(0.077, 0.009, 8, 32), skin("#9A6A1A", 0.2), [0, -0.075, 0.035], null, [Math.PI / 2, 0, 0]);
+      add(bell, sphere(0.016, 10, 8), lineMat, [0, -0.115, 0.1]);
+      collar.add(bell);
+      collar.userData.bell = bell;
     }
 
-    // ---------- tail ----------
-    // A smooth tapered tube along a Catmull-Rom curve, re-bent every frame
-    // into one preallocated buffer, with a rounded cap on the tip.
-    const TAIL_SEG = 40;
-    const TAIL_RAD = 12;
-    const tailRadius = (u) => 0.13 * (1 - 0.55 * u * u);
-    const tailPts = [0, 1, 2, 3, 4].map(() => new V3());
+    // Tail: a tube along a curve, re-bent every frame; strands come from its
+    // rest shape so they stay put as it moves.
+    const TAIL_SEG = 34, TAIL_RAD = 12;
+    // Up behind its left side: held clear of the tall letters next to it.
+    const TAIL_REST = [torsoPoint(0, 0.1, 0), [-0.42, 0.33, -0.42], [-0.72, 0.5, -0.36], [-0.83, 0.82, -0.3], [-0.68, 1.06, -0.26]];
+    const tailR = (u) => 0.108 * (1 - 0.3 * u * u) * Math.sqrt(Math.max(0, 1 - Math.pow(Math.max(0, (u - 0.93) / 0.07), 2)));
+    const tailPts = TAIL_REST.map(v3);
     const tailCurve = new THREE.CatmullRomCurve3(tailPts, false, "centripetal");
     const ring = TAIL_RAD + 1;
     const tailPos = new Float32Array((TAIL_SEG + 1) * ring * 3);
     const tailNor = new Float32Array(tailPos.length);
-    const tailIdx = [];
-    for (let i = 0; i < TAIL_SEG; i++) {
-      for (let j = 0; j < TAIL_RAD; j++) {
-        const a = i * ring + j;
-        const b = a + ring;
-        tailIdx.push(a, a + 1, b, b, a + 1, b + 1); // outward-facing winding
-      }
+    const tailGeo = new THREE.InstancedBufferGeometry();
+    tailGeo.setAttribute("position", new THREE.BufferAttribute(tailPos, 3).setUsage(THREE.DynamicDrawUsage));
+    tailGeo.setAttribute("normal", new THREE.BufferAttribute(tailNor, 3).setUsage(THREE.DynamicDrawUsage));
+    {
+      const idx = [];
+      for (let i = 0; i < TAIL_SEG; i++)
+        for (let j = 0; j < TAIL_RAD; j++) {
+          const a = i * ring + j, b = a + ring;
+          idx.push(a, a + 1, b, b, a + 1, b + 1);
+        }
+      tailGeo.setIndex(idx);
     }
-    const tailGeo = new THREE.BufferGeometry();
-    tailGeo.setAttribute("position", new THREE.BufferAttribute(tailPos, 3));
-    tailGeo.setAttribute("normal", new THREE.BufferAttribute(tailNor, 3));
-    tailGeo.setIndex(tailIdx);
-    const tailMesh = add(cat, tailGeo, furMat);
-    tailMesh.frustumCulled = false;
-    const tailTip = add(cat, sphere(1, 18, 12), furMat);
-    const P = new V3();
-    const T = new V3();
-    const N = new V3();
-    const B = new V3();
-    const D = new V3();
+    const P = new V3(), T = new V3(), N = new V3(), B = new V3(), D = new V3();
     function bendTail() {
-      B.set(1, 0, 0); // parallel-transport-ish frames along the curve
+      B.set(1, 0, 0);
       for (let i = 0; i <= TAIL_SEG; i++) {
         const u = i / TAIL_SEG;
         tailCurve.getPoint(u, P);
         tailCurve.getTangent(u, T);
         N.crossVectors(B, T).normalize();
         B.crossVectors(T, N).normalize();
-        const r = tailRadius(u);
+        const r = tailR(u);
+        const cap = smoothstep(0.94, 1, u); // normals turn forward over the tip
         for (let j = 0; j <= TAIL_RAD; j++) {
           const a = (j / TAIL_RAD) * Math.PI * 2;
           D.copy(N).multiplyScalar(Math.cos(a)).addScaledVector(B, Math.sin(a));
           const k = (i * ring + j) * 3;
-          tailNor[k] = D.x;
-          tailNor[k + 1] = D.y;
-          tailNor[k + 2] = D.z;
           tailPos[k] = P.x + D.x * r;
           tailPos[k + 1] = P.y + D.y * r;
           tailPos[k + 2] = P.z + D.z * r;
+          D.lerp(T, cap).normalize();
+          tailNor[k] = D.x;
+          tailNor[k + 1] = D.y;
+          tailNor[k + 2] = D.z;
         }
       }
       tailGeo.attributes.position.needsUpdate = true;
       tailGeo.attributes.normal.needsUpdate = true;
-      tailTip.position.copy(P);
-      tailTip.scale.setScalar(tailRadius(1));
     }
-    // Curled round the right side on the floor; starts well inside the body
-    // so its open end never shows.
-    const TAIL_REST = [torsoPoint(0, 0.1, 0.0), [0.42, 0.09, -0.36], [0.68, 0.08, -0.05], [0.64, 0.08, 0.3], [0.44, 0.09, 0.52]];
+    bendTail();
+    tailGeo.setAttribute("aRest", new THREE.BufferAttribute(tailPos.slice(), 3));
+    addFur(cat, tailGeo, tailMat);
+
+    // ---------- rig ----------
+    // Same bend as the BODY shader, for things riding on the torso.
+    const hip = bodyMat.uniforms.uHip.value;
+    const lean = bodyMat.uniforms.uLean.value;
+    const euler = new THREE.Euler(0, 0, 0, "ZYX");
+    function ride(p) {
+      const w = smoothstep(0.1, 1, p.y);
+      euler.set(lean.x * w, 0, lean.y * w);
+      p.sub(hip).applyEuler(euler).add(hip);
+      const br = bodyMat.uniforms.uBreath.value;
+      p.y *= 1 + br;
+      p.x *= 1 + br * 0.7;
+      p.z *= 1 + br * 0.7;
+      return p;
+    }
+
+    const DOWN = new V3(0, -1, 0);
+    const arms = [-1, 1].map((s) => ({
+      s,
+      mat: furMat("ARM", { uB0: { value: new THREE.Matrix4() }, uB1: { value: new THREE.Matrix4() }, uB2: { value: new THREE.Matrix4() } }),
+      rest: new V3(s * PAW_REST[0], PAW_REST[1], PAW_REST[2]),
+      target: new V3(s * PAW_REST[0], PAW_REST[1], PAW_REST[2]),
+      pole: new V3(),
+      paw: new THREE.Quaternion(),
+      shoulder: new V3(), elbow: new V3(), wrist: new V3(),
+    }));
+    const q1 = new THREE.Quaternion();
+    const one = new V3(1, 1, 1);
+    const bindElbow = new THREE.Matrix4().makeTranslation(0, ARM_UP, 0);
+    const bindWrist = new THREE.Matrix4().makeTranslation(0, ARM_UP + ARM_LO, 0);
+    const dir = new V3(), perp = new V3(), seg = new V3();
+    function poseArm(arm) {
+      ride(arm.shoulder.set(arm.s * SHOULDER[0], SHOULDER[1], SHOULDER[2]));
+      dir.subVectors(arm.target, arm.shoulder);
+      const d = clamp(dir.length(), 0.12, ARM_UP + ARM_LO - 0.002);
+      dir.normalize();
+      const cosA = (ARM_UP * ARM_UP + d * d - ARM_LO * ARM_LO) / (2 * ARM_UP * d);
+      perp.copy(arm.pole).addScaledVector(dir, -arm.pole.dot(dir)).normalize();
+      arm.elbow.copy(arm.shoulder).addScaledVector(dir, ARM_UP * cosA).addScaledVector(perp, ARM_UP * Math.sqrt(Math.max(0, 1 - cosA * cosA)));
+      arm.wrist.copy(arm.shoulder).addScaledVector(dir, d);
+      const u = arm.mat.uniforms;
+      q1.setFromUnitVectors(DOWN, seg.subVectors(arm.elbow, arm.shoulder).normalize());
+      u.uB0.value.compose(arm.shoulder, q1, one);
+      q1.setFromUnitVectors(DOWN, seg.subVectors(arm.wrist, arm.elbow).normalize());
+      u.uB1.value.compose(arm.elbow, q1, one).multiply(bindElbow);
+      u.uB2.value.compose(arm.wrist, arm.paw, one).multiply(bindWrist);
+    }
+
+    // ---------- the ball ----------
+    const ball = add(scene, sphere(1, 36, 24), skin(accent.clone().multiplyScalar(1.02), 0.25, { YARN: "" }));
+    // Where the cat meets it: up beside its cheek, on the ball's side.
+    const STRIKE = new V3(0.76, 0.68, 0.72);
+    const play = { at: -1e9, rally: 0, last: 0, struck: true };
+    const TOSS = 620; // ms to reach the paw
+    const BACK = 780; // ms back home, then a few bounces
+    const prevBall = new V3();
+    const spin = new V3();
+    function throwBall() {
+      const now = performance.now();
+      wake(now);
+      if (reduceMotion || now - play.at < TOSS + BACK * 0.8) return void start();
+      play.rally = now - play.last < 4200 ? play.rally + 1 : 1;
+      play.at = now;
+      play.struck = false;
+      start();
+    }
+    function arc(out, a, b, u, height) {
+      out.lerpVectors(a, b, u);
+      out.y += height * 4 * u * (1 - u);
+      return out;
+    }
+    function moveBall(now) {
+      const t = now - play.at;
+      const p = ball.position;
+      if (t < TOSS) arc(p, ballHome, STRIKE, t / TOSS, 0.55);
+      else if (t < TOSS + BACK) {
+        if (!play.struck) {
+          play.struck = true;
+          play.last = now;
+          if (play.rally > 1) bubble(play.rally >= 5 ? `×${play.rally} เก่งมาก!` : `×${play.rally}`, "cat-bubble cat-word", 40, 1400);
+          if (play.rally % 5 === 0) hearts(7, 70);
+        }
+        arc(p, STRIKE, ballHome, (t - TOSS) / BACK, 0.42);
+      } else {
+        // settle with a few smaller and smaller bounces; now and then a nudge
+        const b = (t - TOSS - BACK) / 1000;
+        p.copy(ballHome);
+        if (b < 1.1) p.y += Math.abs(Math.sin(b * 7.2)) * 0.34 * Math.exp(-b * 3.4);
+        else if (!reduceMotion) p.y += Math.abs(bump(((now / 1000) % 7) / 0.9) * Math.sin(((now / 1000) % 7) * 7)) * 0.07;
+      }
+      ball.scale.setScalar(ballR);
+      spin.subVectors(p, prevBall);
+      prevBall.copy(p);
+      ball.rotation.z -= spin.x / ballR;
+      ball.rotation.x += Math.abs(spin.y / ballR) * 0.35;
+      ball.updateMatrix();
+      ball.material.uniforms.uTurn.value.setFromMatrix4(ball.matrix);
+    }
+
+    // The ball's loose end: a short thread that hangs and swings (Verlet).
+    const THREAD_N = 10, THREAD_SEG = 0.036, THREAD_R = 5;
+    const thread = Array.from({ length: THREAD_N }, () => ({ p: new V3(), o: new V3() }));
+    const threadPts = thread.map((n) => n.p);
+    const threadCurve = new THREE.CatmullRomCurve3(threadPts, false, "centripetal");
+    const TH = 26;
+    const threadPos = new Float32Array((TH + 1) * (THREAD_R + 1) * 3), threadNor = new Float32Array(threadPos.length);
+    const threadGeo = new THREE.BufferGeometry();
+    threadGeo.setAttribute("position", new THREE.BufferAttribute(threadPos, 3).setUsage(THREE.DynamicDrawUsage));
+    threadGeo.setAttribute("normal", new THREE.BufferAttribute(threadNor, 3).setUsage(THREE.DynamicDrawUsage));
+    {
+      const idx = [];
+      for (let i = 0; i < TH; i++) for (let j = 0; j < THREAD_R; j++) {
+        const a = i * (THREAD_R + 1) + j, b = a + THREAD_R + 1;
+        idx.push(a, a + 1, b, b, a + 1, b + 1);
+      }
+      threadGeo.setIndex(idx);
+    }
+    const threadMesh = add(scene, threadGeo, skin(accent, 0.05));
+    threadMesh.frustumCulled = false;
+    const anchor = new V3(), dv = new V3();
+    let threadReady = false;
+    function moveThread(dt) {
+      anchor.copy(ball.position);
+      anchor.x += ballR * 0.5;
+      anchor.y -= ballR * 0.78;
+      anchor.z += ballR * 0.1;
+      if (!threadReady) {
+        thread.forEach((n, i) => {
+          n.p.set(anchor.x + Math.sin(i * 0.7) * 0.02, anchor.y - i * THREAD_SEG, anchor.z);
+          n.o.copy(n.p);
+        });
+        threadReady = true;
+      }
+      const breeze = Math.sin(performance.now() / 1300) * 0.25;
+      for (const n of thread) {
+        dv.subVectors(n.p, n.o).multiplyScalar(0.965);
+        n.o.copy(n.p);
+        n.p.add(dv);
+        n.p.y -= 5.5 * dt * dt;
+        n.p.x += breeze * dt * dt;
+      }
+      for (let it = 0; it < 8; it++) {
+        thread[0].p.copy(anchor);
+        for (let i = 1; i < THREAD_N; i++) {
+          const a = thread[i - 1].p, b = thread[i].p;
+          dv.subVectors(b, a);
+          const k = (dv.length() - THREAD_SEG) / (dv.length() || 1);
+          if (i > 1) a.addScaledVector(dv, k * 0.5);
+          b.addScaledVector(dv, -k * (i > 1 ? 0.5 : 1));
+        }
+      }
+      B.set(1, 0, 0);
+      for (let i = 0; i <= TH; i++) {
+        const u = i / TH;
+        threadCurve.getPoint(u, P);
+        threadCurve.getTangent(u, T);
+        N.crossVectors(B, T).normalize();
+        B.crossVectors(T, N).normalize();
+        P.x += Math.sin(u * 11) * 0.028 * u * u; // it remembers being wound
+        for (let j = 0; j <= THREAD_R; j++) {
+          const a = (j / THREAD_R) * Math.PI * 2, k = (i * (THREAD_R + 1) + j) * 3;
+          D.copy(N).multiplyScalar(Math.cos(a)).addScaledVector(B, Math.sin(a));
+          const r = 0.0085 * (i === TH ? 0.3 : 1);
+          threadPos[k] = P.x + D.x * r;
+          threadPos[k + 1] = P.y + D.y * r;
+          threadPos[k + 2] = P.z + D.z * r;
+          threadNor[k] = D.x;
+          threadNor[k + 1] = D.y;
+          threadNor[k + 2] = D.z;
+        }
+      }
+      threadGeo.attributes.position.needsUpdate = threadGeo.attributes.normal.needsUpdate = true;
+    }
 
     // ---------- state ----------
     let lookX = 0, lookY = 0, tx = 0, ty = 0;
-    let lastPointerAt = 0;
-    let hovering = false;
+    let viewX = 0, viewY = 0; // pointer across the window, -1..1
+    let sunUp = 0;
+    let lastActive = 0;
+    let hovering = false, mouseOver = false, lastHitAt = -1e9;
+    const HOVER_GRACE = 300; // near the outline the hit test flickers
     let happy = 0, happyUntil = 0;
     let excited = 0, wantExcited = false;
-    let sleepy = 0;
-    let purr = 0;
-    let blinkAt = -1e9, doubleBlinkAt = 0;
+    let beckon = 0, wantBeckon = false;
+    let cardGlow = 0, cardOn = false;
+    const cardCol = new THREE.Color(), cardDir = new V3(0.9, 0, 0.45);
+    let sleepy = 0, sleep = 0, asleep = false, wokeAt = -1e9, nextZ = 0;
+    let purr = 0, rub = 0, petFor = 0, loveAt = -1e9;
+    let attentive = 0, glanceX = 0, glanceY = 0, gx = 0, gy = 0;
+    let blinkAt = -1e9, doubleBlinkAt = 0, slowBlinkAt = -1e9;
     const twitchAt = [-1e9, -1e9];
-    let hop = -1;
-    let tailPhase = 0, breathPhase = 0;
+    let hop = -1, squash = 0;
+    let tailPhase = 0, breath = 0;
+    let yawnAt = -1e9, sneezeAt = -1e9, meowAt = -1e9, greetAt = -1e9;
+    let shadesOn = false, shadesAt = -1e9, shadesTimer = 0;
+    let entered = reduceMotion, enterAt = 0;
+    const clicks = [];
     const t0 = performance.now();
     let nextBlink = t0 + rand(1500, 4000);
+    let nextSlowBlink = t0 + rand(6000, 12000);
     let nextTwitch = t0 + rand(3000, 7000);
     let nextWander = t0;
-    const headPos = new V3();
-    // Character: aloof and a bit smug by default (half-lidded, side-eye
-    // glances), attentive when you move, clingy when petted (blush, purr,
-    // head rubs) and it gives you slow blinks -- cat for "I like you".
-    let attentive = 0;
-    let glanceX = 0, glanceY = 0, gx = 0, gy = 0;
-    let slowBlinkAt = -1e9;
-    let nextSlowBlink = t0 + rand(6000, 12000);
-    let rub = 0;
-    // actions
-    let yawnAt = -1e9;
-    let nextYawn = t0 + rand(8000, 20000);
-    let asleep = false;
-    let sleep = 0; // 0 awake .. 1 asleep (eased)
-    let wokeAt = -1e9;
-    let nextZ = 0;
-    let sneezeAt = -1e9;
-    const clicks = [];
-    const YAWN_MS = 2300;
-    const SNEEZE_MS = 1500;
-    // Idle this long: drowsy (and a yawn), then asleep. Doubled on touch-only
-    // devices, where only taps and scrolls count as activity.
+    let nextYawn = t0 + rand(14000, 26000);
+    const YAWN_MS = 2300, SNEEZE_MS = 1500, MEOW_MS = 900;
+    // Idle this long: drowsy, then asleep. Doubled on touch-only devices,
+    // where only taps and scrolls count as activity.
     const DROWSY_MS = canHover ? 15000 : 30000;
     const SLEEP_MS = canHover ? 25000 : 50000;
-    // easter eggs
-    let meowAt = -1e9;
-    const MEOW_MS = 900;
-    let shadesOn = false;
-    let shadesAt = -1e9; // when they went on / off
-    let shadesOffTimer = 0;
-    let petFor = 0; // seconds of continuous petting
-    let loveAt = -1e9;
+    const headPx = { x: 0, y: 0 };
+    const tmp = new V3();
+    function findHead() {
+      head.getWorldPosition(tmp).project(camera);
+      headPx.x = view.ox + (tmp.x * 0.5 + 0.5) * canvas.clientWidth;
+      headPx.y = view.oy + (0.5 - tmp.y * 0.5) * canvas.clientHeight;
+      return headPx;
+    }
+    function wake(now) {
+      lastActive = now;
+    }
 
     // ---------- input ----------
-    function lookAtPoint(e) {
-      lastPointerAt = performance.now();
-      const r = canvas.getBoundingClientRect();
-      head.getWorldPosition(headPos).project(camera);
-      const dx = e.clientX - (r.left + (headPos.x * 0.5 + 0.5) * r.width);
-      const dy = e.clientY - (r.top + (0.5 - headPos.y * 0.5) * r.height);
+    function lookAtPoint(cx, cy) {
+      wake(performance.now());
+      const r = poster.getBoundingClientRect();
+      const h = findHead();
+      const dx = cx - r.left - h.x;
+      const dy = cy - r.top - h.y;
       const dist = Math.hypot(dx, dy) || 1;
-      const reach = Math.min(1, dist / 250);
+      const reach = Math.min(1, dist / (view.unit * 1.7));
       tx = (dx / dist) * reach;
       ty = (dy / dist) * reach;
       start();
     }
-    window.addEventListener("pointermove", lookAtPoint, { passive: true });
-    window.addEventListener("pointerdown", lookAtPoint, { passive: true }); // a tap on a phone
-    // Scrolling counts as activity too; the cat glances down at the links.
-    window.addEventListener(
-      "scroll",
-      () => {
-        lastPointerAt = performance.now();
-        if (!hovering) {
-          tx = 0;
-          ty = 0.7;
-        }
-        start();
-      },
-      { passive: true }
-    );
+    window.addEventListener("pointermove", (e) => {
+      lookAtPoint(e.clientX, e.clientY);
+      viewX = (e.clientX / window.innerWidth) * 2 - 1;
+      viewY = 1 - (e.clientY / window.innerHeight) * 2;
+    }, { passive: true });
+    window.addEventListener("pointerdown", (e) => lookAtPoint(e.clientX, e.clientY), { passive: true });
+    window.addEventListener("scroll", () => {
+      wake(performance.now());
+      if (!hovering) [tx, ty] = [0, 0.7]; // glances down at the links
+      start();
+    }, { passive: true });
 
-    // Hovering counts only over the cat itself, not the whole (wide) canvas.
     const ray = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
-    const hitTargets = [bodyMesh, headMesh];
     function overCat(e) {
       const r = canvas.getBoundingClientRect();
       ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       ray.setFromCamera(ndc, camera);
-      return ray.intersectObjects(hitTargets, false).length > 0;
+      return ray.intersectObjects([touchHead, touchBody], false).length > 0;
     }
-    // Mouse hover with a short grace period: near the cat's outline (and as
-    // its head nuzzles under the pointer) the hit test flips on and off from
-    // one move to the next, which flickered the ^ ^ eyes. It only counts as
-    // leaving once the pointer has been off the cat for HOVER_GRACE ms.
-    const HOVER_GRACE = 300;
-    let mouseOver = false;
-    let lastHitAt = -1e9;
-    canvas.addEventListener("pointermove", (e) => {
+    hit.addEventListener("pointermove", (e) => {
       if (e.pointerType === "touch") return void stroke(e);
-      if (!canHover) return;
+      const now = performance.now();
       mouseOver = overCat(e);
-      if (mouseOver) lastHitAt = performance.now();
-      if (mouseOver && hovering) purr = Math.min(1, purr + (Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0)) * 0.006);
-      hovering = mouseOver || performance.now() - lastHitAt < HOVER_GRACE;
-      canvas.style.cursor = hovering ? "pointer" : "";
+      if (mouseOver) lastHitAt = now;
+      if (mouseOver && hovering) purr = Math.min(1, purr + (Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0)) * 0.005);
+      hovering = mouseOver || now - lastHitAt < HOVER_GRACE;
+      hit.style.cursor = hovering ? "pointer" : "";
     });
-    canvas.addEventListener("pointerleave", (e) => {
+    hit.addEventListener("pointerleave", (e) => {
       if (e.pointerType === "touch") return;
-      mouseOver = false;
+      mouseOver = hovering = false;
       lastHitAt = -1e9;
-      hovering = false;
-      canvas.style.cursor = "";
     });
 
-    // Touch: a finger stroking the cat pets it (the same ^ ^, blush, purr
-    // and head rub as hovering with a mouse); a quick tap boops it. A touch
-    // that starts on the cat doesn't scroll the page; anywhere else on the
-    // canvas, it scrolls as usual.
-    let touch = null;
-    let lastTouchTap = -1e9;
-    canvas.addEventListener(
-      "touchstart",
-      (e) => {
-        const t = e.touches[0];
-        if (e.touches.length === 1 && overCat(t)) e.preventDefault();
-      },
-      { passive: false }
-    );
-    canvas.addEventListener("pointerdown", (e) => {
+    // Touch: a stroke pets it, a quick tap boops it. A touch that starts on
+    // the cat doesn't scroll the page.
+    let touch = null, lastTap = -1e9;
+    hit.addEventListener("touchstart", (e) => {
+      if (e.touches.length === 1 && overCat(e.touches[0])) e.preventDefault();
+    }, { passive: false });
+    hit.addEventListener("pointerdown", (e) => {
       if (e.pointerType !== "touch" || !overCat(e)) return;
       touch = { x: e.clientX, y: e.clientY, at: performance.now(), moved: 0 };
       hovering = true;
-      lastPointerAt = performance.now();
       start();
     });
     function stroke(e) {
@@ -982,162 +1617,154 @@
       touch.moved += d;
       touch.x = e.clientX;
       touch.y = e.clientY;
-      lastPointerAt = performance.now();
       hovering = overCat(e);
-      if (hovering) purr = Math.min(1, purr + d * 0.012);
+      if (hovering) purr = Math.min(1, purr + d * 0.01);
     }
     function endTouch(e, cancelled) {
       if (!touch || e.pointerType !== "touch") return;
       const now = performance.now();
       if (!cancelled && touch.moved < 12 && now - touch.at < 350) {
-        lastTouchTap = now;
+        lastTap = now;
         boop();
-      } else {
-        happyUntil = Math.max(happyUntil, now + 900); // stays pleased for a moment
-      }
+      } else happyUntil = Math.max(happyUntil, now + 900);
       touch = null;
       hovering = false;
     }
-    canvas.addEventListener("pointerup", (e) => endTouch(e, false));
-    canvas.addEventListener("pointercancel", (e) => endTouch(e, true));
+    hit.addEventListener("pointerup", (e) => endTouch(e, false));
+    hit.addEventListener("pointercancel", (e) => endTouch(e, true));
 
-    function hearts(count = 3, spread = 40) {
-      // Pop them from where the cat's head is.
-      head.getWorldPosition(headPos).project(camera);
-      const cr = canvas.getBoundingClientRect();
-      const ar = avatar.getBoundingClientRect();
-      const hx = cr.left - ar.left + (headPos.x * 0.5 + 0.5) * cr.width;
-      const hy = cr.top - ar.top + (0.5 - headPos.y * 0.5) * cr.height - 40;
-      for (let i = 0; i < count; i++) {
-        const h = document.createElement("span");
-        h.className = "heart-pop";
-        h.innerHTML = HEART;
-        h.style.left = `${hx}px`;
-        h.style.top = `${hy}px`;
-        h.style.setProperty("--hx", `${Math.round(rand(-spread, spread))}px`);
-        h.style.setProperty("--hr", `${Math.round(rand(-25, 25))}deg`);
-        h.style.animationDelay = `${i * 90}ms`;
-        avatar.appendChild(h);
-        setTimeout(() => h.remove(), 1300 + i * 90);
-      }
-    }
-
-    // A word floating up from the cat's head: "z" while asleep, the sneeze.
-    function bubble(text, cls, dx, life) {
-      head.getWorldPosition(headPos).project(camera);
-      const cr = canvas.getBoundingClientRect();
-      const ar = avatar.getBoundingClientRect();
-      const b = document.createElement("span");
-      b.className = cls;
-      b.textContent = text;
-      b.setAttribute("aria-hidden", "true");
-      b.style.left = `${cr.left - ar.left + (headPos.x * 0.5 + 0.5) * cr.width + dx}px`;
-      b.style.top = `${cr.top - ar.top + (0.5 - headPos.y * 0.5) * cr.height - 50}px`;
-      avatar.appendChild(b);
-      setTimeout(() => b.remove(), life);
-    }
-
-    // Click / Enter: a happy little hop with hearts -- or, three quick clicks,
-    // a sneeze. Asleep, it just wakes up.
+    // Click / Enter: a happy hop with hearts; three quick ones, a sneeze.
     function boop() {
       const now = performance.now();
-      lastPointerAt = now; // wake up
-      if (asleep) return void start();
+      wake(now);
+      if (asleep || !entered) return void start();
       clicks.push(now);
-      while (clicks.length && now - clicks[0] > 1200) clicks.shift();
+      while (now - clicks[0] > 1200) clicks.shift();
       if (clicks.length >= 3 && !reduceMotion && now - sneezeAt > SNEEZE_MS) {
         clicks.length = 0;
         sneezeAt = now;
-        yawnAt = -1e9;
-        setTimeout(() => bubble("ฮัดชิ่ว!", "cat-bubble cat-sneeze", 30, 1400), 650);
+        happyUntil = 0;
+        setTimeout(() => bubble("ฮัดชิ่ว!", "cat-bubble cat-word", 0.45 * view.unit, 1400), 650);
         return void start();
       }
       happyUntil = now + 1400;
-      if (reduceMotion) return;
-      hop = 0;
-      hearts();
+      if (!reduceMotion) {
+        hop = 0;
+        hearts();
+      }
       start();
     }
-    canvas.addEventListener("click", () => {
-      if (performance.now() - lastTouchTap > 600) boop();
+    hit.addEventListener("click", (e) => {
+      if (performance.now() - lastTap > 600 && (e.detail === 0 || overCat(e))) boop();
     });
-    canvas.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        boop();
+    hit.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      boop();
+    });
+    ballBtn.addEventListener("click", throwBall);
+
+    // Cards: the featured one makes it beckon, the others make it curious.
+    if (links) {
+      const over = (el) => {
+        const card = el && el.closest(".cd:not(.cd-soon)");
+        wantExcited = !!card;
+        wantBeckon = !!card && card.classList.contains("cd-featured");
+        cardOn = !!card;
+        if (card) {
+          // its brand colour, from where it is on the page
+          const brand = wantBeckon ? opts.accent : getComputedStyle(card).getPropertyValue("--brand").trim();
+          cardCol.set(brand || opts.accent);
+          const r = card.getBoundingClientRect(), p = poster.getBoundingClientRect(), h = findHead();
+          cardDir.set(r.left + r.width / 2 - p.left - h.x, -(r.top + r.height / 2 - p.top - h.y), 0).normalize();
+          cardDir.z = 0.5;
+          cardDir.normalize();
+          start();
+        }
+        return card;
+      };
+      links.addEventListener("pointerover", (e) => e.pointerType !== "touch" && over(e.target));
+      links.addEventListener("pointerleave", () => over(null));
+      links.addEventListener("focusin", (e) => {
+        const card = over(e.target);
+        if (!card) return;
+        const r = card.getBoundingClientRect();
+        lookAtPoint(r.left + r.width / 2, r.top + r.height / 2);
+      });
+      links.addEventListener("focusout", () => over(null));
+    }
+
+    // ---------- things that pop up ----------
+    function hearts(count = 3, spread = 46) {
+      const h = findHead();
+      for (let i = 0; i < count; i++) {
+        const el = document.createElement("span");
+        el.className = "heart-pop";
+        el.innerHTML = HEART;
+        el.style.cssText = `left:${h.x}px;top:${h.y - 0.62 * view.unit}px;animation-delay:${i * 80}ms`;
+        el.style.setProperty("--hx", `${Math.round(rand(-spread, spread))}px`);
+        el.style.setProperty("--hr", `${Math.round(rand(-25, 25))}deg`);
+        poster.appendChild(el);
+        setTimeout(() => el.remove(), 1400 + i * 80);
       }
-    });
+    }
+    function bubble(text, cls, dx, life) {
+      const h = findHead();
+      const el = document.createElement("span");
+      el.className = cls;
+      el.textContent = text;
+      el.setAttribute("aria-hidden", "true");
+      el.style.cssText = `left:${h.x + dx}px;top:${h.y - 0.85 * view.unit}px`;
+      poster.appendChild(el);
+      setTimeout(() => el.remove(), life);
+    }
 
     // ---------- easter eggs ----------
     function meow() {
       const now = performance.now();
-      lastPointerAt = now;
-      if (asleep) return void start(); // wakes up first
+      wake(now);
+      if (asleep) return void start();
       meowAt = now;
-      happyUntil = now + 1200;
-      bubble("เมี้ยว~", "cat-bubble cat-sneeze", 30, 1400);
+      bubble("เมี้ยว~", "cat-bubble cat-word", 0.45 * view.unit, 1400);
       start();
     }
     function toggleShades() {
       const now = performance.now();
-      lastPointerAt = now;
+      wake(now);
       shadesOn = !shadesOn;
       shadesAt = now;
-      clearTimeout(shadesOffTimer);
+      clearTimeout(shadesTimer);
       if (shadesOn) {
-        bubble("โหมดเท่ 😎", "cat-bubble cat-sneeze", 30, 1600);
-        shadesOffTimer = setTimeout(() => {
-          shadesOn = false;
-          shadesAt = performance.now();
-          start();
-        }, 20000);
+        bubble("โหมดเท่ 😎", "cat-bubble cat-word", 0.45 * view.unit, 1600);
+        shadesTimer = setTimeout(toggleShades, 20000);
       }
       start();
     }
-    const KONAMI = ["arrowup", "arrowup", "arrowdown", "arrowdown", "arrowleft", "arrowright", "arrowleft", "arrowright", "b", "a"];
-    const keys = [];
-    let typed = "";
+    const KONAMI = "arrowup arrowup arrowdown arrowdown arrowleft arrowright arrowleft arrowright b a";
+    let keys = [], typed = "";
     window.addEventListener("keydown", (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const t = e.target;
-      if (t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName))) return;
       const k = (e.key || "").toLowerCase();
-      keys.push(k);
-      if (keys.length > KONAMI.length) keys.shift();
-      if (keys.length === KONAMI.length && keys.every((v, i) => v === KONAMI[i])) {
-        keys.length = 0;
+      keys = [...keys, k].slice(-10);
+      if (keys.join(" ") === KONAMI) {
+        keys = [];
         toggleShades();
       }
-      if (k.length === 1) {
-        typed = (typed + k).slice(-12);
-        if (typed.endsWith("meow") || typed.endsWith("เหมียว")) {
-          typed = "";
-          meow();
-        }
+      if (k.length !== 1) return;
+      typed = (typed + k).slice(-12);
+      if (typed.endsWith("meow") || typed.endsWith("เหมียว")) {
+        typed = "";
+        meow();
       }
     });
 
-    const links = opts.links;
-    if (links) {
-      links.addEventListener("pointerover", (e) => (wantExcited = !!e.target.closest(".cd:not(.cd-soon)")));
-      links.addEventListener("pointerleave", () => (wantExcited = false));
-      links.addEventListener("focusin", (e) => (wantExcited = !e.target.closest(".cd-soon")));
-      links.addEventListener("focusout", () => (wantExcited = false));
-    }
-
     // ---------- animation ----------
-    function hopPose(u) {
-      if (u < 0.16) return { y: 0, sq: 0.14 * Math.sin((u / 0.16) * Math.PI) };
-      if (u < 0.84) {
-        const k = Math.sin(((u - 0.16) / 0.68) * Math.PI);
-        return { y: 0.32 * k, sq: -0.06 * k };
-      }
-      return { y: 0, sq: 0.1 * Math.sin(((u - 0.84) / 0.16) * Math.PI) };
-    }
-
+    const qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), ea = new THREE.Euler();
     function update(now, dt) {
-      const t = reduceMotion ? 0 : (now - t0) / 1000;
-      const idleFor = now - lastPointerAt;
+      const idle = now - lastActive;
+      const ballT = now - play.at;
+      const ballLive = ballT < TOSS + BACK + 300;
+      const t = (now - t0) / 1000;
 
       if (!reduceMotion) {
         if (now > nextBlink) {
@@ -1145,137 +1772,154 @@
           nextBlink = now + rand(2500, 6000);
           if (Math.random() < 0.25) doubleBlinkAt = now + 260;
         }
-        if (doubleBlinkAt && now > doubleBlinkAt) {
-          blinkAt = now;
-          doubleBlinkAt = 0;
-        }
+        if (doubleBlinkAt && now > doubleBlinkAt) [blinkAt, doubleBlinkAt] = [now, 0];
         if (now > nextTwitch) {
           twitchAt[Math.random() < 0.5 ? 0 : 1] = now;
           nextTwitch = now + rand(4000, 9000);
         }
-        if (idleFor > 3500 && now > nextWander) {
+        if (idle > 3500 && now > nextWander) {
           const r = Math.random();
-          if (r < 0.25) {
-            tx = ty = 0;
-            gx = gy = 0;
-          } else if (r < 0.6) {
-            // side-eye: head turned a little away, eyes rolled to the side and up
+          gx = gy = 0;
+          if (r < 0.25) tx = ty = 0;
+          else if (r < 0.6) {
+            // side-eye: head a little away, eyes to the side and up
             const side = Math.random() < 0.5 ? -1 : 1;
-            tx = -side * rand(0.15, 0.35);
-            ty = rand(-0.2, 0.1);
-            gx = side * 0.42;
-            gy = 0.18;
-          } else {
-            tx = rand(-1, 1);
-            ty = rand(-0.6, 0.8);
-            gx = gy = 0;
-          }
+            [tx, ty, gx, gy] = [-side * rand(0.15, 0.35), rand(-0.2, 0.1), side * 0.42, 0.18];
+          } else [tx, ty] = [rand(-1, 1), rand(-0.6, 0.8)];
           nextWander = now + rand(1800, 3600);
         }
-        if (idleFor < 1500) gx = gy = 0; // you moved: it looks right at you
-        // yawn now and then, and once on getting drowsy
-        const busy = now - yawnAt < YAWN_MS || now - sneezeAt < SNEEZE_MS || hop >= 0 || hovering;
-        if (!asleep && !busy && (now > nextYawn || (idleFor > DROWSY_MS && idleFor - dt * 1000 <= DROWSY_MS))) {
-          yawnAt = now;
-          nextYawn = now + rand(8000, 20000);
-        }
-        // fall asleep / startle awake
-        if (!asleep && idleFor > SLEEP_MS && !wantExcited && !busy) asleep = true;
-        else if (asleep && idleFor < SLEEP_MS) {
-          asleep = false;
-          wokeAt = now;
-        }
+        if (idle < 1500) gx = gy = 0;
+        if (now > nextSlowBlink && !hovering) [slowBlinkAt, nextSlowBlink] = [now, now + rand(8000, 16000)];
+        const busy = now - yawnAt < YAWN_MS || now - sneezeAt < SNEEZE_MS || hop >= 0 || hovering || ballLive || wantBeckon || !entered;
+        if (!asleep && !busy && (now > nextYawn || (idle > DROWSY_MS && idle - dt * 1000 <= DROWSY_MS))) [yawnAt, nextYawn] = [now, now + rand(14000, 28000)];
+        if (!asleep && idle > SLEEP_MS && !wantExcited && !busy) asleep = true;
+        else if (asleep && idle < SLEEP_MS) [asleep, wokeAt] = [false, now];
         if (asleep && sleep > 0.8 && now > nextZ) {
-          bubble("z", "cat-bubble cat-z", 26 + rand(-6, 6), 2600);
+          bubble("z", "cat-bubble cat-z", 0.4 * view.unit + rand(-6, 6), 2600);
           nextZ = now + 1300;
-        }
-        // slow blink now and then
-        if (now > nextSlowBlink && !hovering) {
-          slowBlinkAt = now;
-          nextSlowBlink = now + rand(8000, 16000);
         }
       }
 
-      // moods
-      if (canHover && !touch && hovering && !mouseOver && now - lastHitAt >= HOVER_GRACE) {
-        hovering = false;
-        canvas.style.cursor = "";
+      sunUp = reduceMotion ? 1 : damp(sunUp, 1, 1.6, dt);
+      sunMat.uniforms.uUp.value = clamp(sunUp * 1.3, 0, 1);
+      sunMat.uniforms.uTime.value = t;
+      sun.position.y = sunAt.y - (1 - sunUp) * 1.1;
+      letterShared.uSunUp.value = sunUp;
+      drawSky(t, sunUp);
+      cardGlow = damp(cardGlow, cardOn ? 1 : 0, cardOn ? 7 : 4, dt);
+      shared.uCard.value.copy(cardCol).multiplyScalar(cardGlow * (wantBeckon ? 0.6 : 1.25));
+      shared.uCardDir.value.lerp(cardDir, 1 - Math.exp(-8 * dt)).normalize();
+      if (!reduceMotion) {
+        slide.x = damp(slide.x, viewX * 0.72, 3.2, dt);
+        slide.y = damp(slide.y, viewY * 0.42, 3.2, dt);
+        aim();
       }
+
+      // ---- moods ----
+      if (canHover && !touch && hovering && !mouseOver && now - lastHitAt >= HOVER_GRACE) hovering = false;
       happy = damp(happy, hovering || now < happyUntil ? 1 : 0, 10, dt);
-      excited = damp(excited, wantExcited ? 1 : 0, 10, dt);
-      sleepy = damp(sleepy, !reduceMotion && idleFor > DROWSY_MS && !wantExcited ? 1 : 0, idleFor > DROWSY_MS ? 0.6 : 6, dt);
+      excited = damp(excited, wantExcited || ballLive ? 1 : 0, 10, dt);
+      sleepy = damp(sleepy, !reduceMotion && idle > DROWSY_MS && !wantExcited ? 1 : 0, idle > DROWSY_MS ? 0.6 : 6, dt);
       sleep = damp(sleep, asleep ? 1 : 0, asleep ? 1.2 : 10, dt);
-      purr = Math.max(0, purr - dt * 0.7);
-      attentive = damp(attentive, idleFor < 1500 || wantExcited ? 1 : 0, idleFor < 1500 ? 6 : 1.5, dt);
+      purr = Math.max(0, purr - dt * 0.5);
+      attentive = damp(attentive, idle < 1500 || wantExcited || ballLive ? 1 : 0, idle < 1500 ? 6 : 1.5, dt);
       glanceX = damp(glanceX, gx, 6, dt);
       glanceY = damp(glanceY, gy, 6, dt);
       rub = damp(rub, hovering ? Math.min(1, purr * 2) : 0, 4, dt);
-      // easter egg: keep petting ~4 s and it bursts into hearts
       petFor = hovering && purr > 0.35 ? petFor + dt : Math.max(0, petFor - dt * 2);
       if (petFor > 4 && now - loveAt > 12000 && !reduceMotion) {
-        loveAt = now;
-        petFor = 0;
-        hearts(9, 70);
-        bubble("รักนะ ♥", "cat-bubble cat-sneeze", 30, 1600);
+        [loveAt, petFor] = [now, 0];
+        hearts(9, 90);
+        bubble("รักนะ ♥", "cat-bubble cat-word", 0.45 * view.unit, 1600);
       }
+      const greeting = now - greetAt < 1900;
+      beckon = damp(beckon, (wantBeckon || greeting) && !ballLive && !asleep ? 1 : 0, 7, dt);
 
-      // ---- action curves ----
-      const ease = (a, b, v) => smoothstep(a, b, v);
-      // yawn: head back, eyes shut, mouth wide, then a little chomp
+      // ---- one-off actions ----
       const yu = (now - yawnAt) / YAWN_MS;
-      const yawn = yu >= 0 && yu < 1 ? ease(0, 0.3, yu) * (1 - ease(0.72, 0.9, yu)) : 0;
-      const chomp = yu >= 0.88 && yu < 1 ? Math.sin(((yu - 0.88) / 0.12) * Math.PI) * 0.25 : 0;
-      // sneeze: "ah..." (head back, squint, mouth a bit open) then "choo!"
-      // (head snaps down, ears flick), then a shake of the head
+      const yawn = yu >= 0 && yu < 1 ? smoothstep(0, 0.3, yu) * (1 - smoothstep(0.72, 0.9, yu)) : 0;
+      const chomp = bump((yu - 0.88) / 0.12) * 0.25;
       const zu = (now - sneezeAt) / SNEEZE_MS;
-      const ah = zu >= 0 && zu < 0.45 ? ease(0, 0.4, zu) : 0;
-      const choo = zu >= 0.43 && zu < 0.62 ? Math.sin(((zu - 0.43) / 0.19) * Math.PI) : 0;
+      const ah = zu >= 0 && zu < 0.45 ? smoothstep(0, 0.4, zu) : 0;
+      const choo = bump((zu - 0.43) / 0.19);
       const shake = zu >= 0.6 && zu < 1 ? Math.sin(((zu - 0.6) / 0.4) * Math.PI * 4) * (1 - (zu - 0.6) / 0.4) : 0;
-      // startle on waking: a jolt, ears up, eyes wide
-      const wu = (now - wokeAt) / 900;
-      const startle = wu >= 0 && wu < 1 ? 1 - wu : 0;
-      const mu = (now - meowAt) / MEOW_MS;
-      const meowOpen = mu >= 0 && mu < 1 ? Math.sin(Math.min(1, mu / 0.7) * Math.PI) * 0.75 : 0;
-      const open = Math.max(yawn, ah * 0.35, chomp, meowOpen);
+      const startle = clamp(1 - (now - wokeAt) / 900, 0, 1) * (now >= wokeAt ? 1 : 0);
+      const meowing = bump((now - meowAt) / MEOW_MS / 0.7) * 0.75;
+      const open = Math.max(yawn, ah * 0.35, chomp, meowing);
       mouthOpen.visible = open > 0.01;
       mouthOpen.scale.set(0.6 + 0.4 * open, Math.max(0.001, open), 1);
       for (const m of mouthLines) m.visible = open < 0.3;
 
-      // breathing (slower and deeper when sleepy or asleep), scaled about the floor
-      if (!reduceMotion) breathPhase += dt * (2.2 - 0.9 * sleepy - 0.5 * sleep);
-      const br = Math.sin(breathPhase) * (0.012 + 0.01 * sleepy + 0.012 * sleep) + 0.03 * yawn;
-      body.scale.set(1 + br * 0.6, 1 + br, 1 + br * 0.3);
+      // ---- where to look ----
+      let lx = asleep ? 0 : tx, ly = asleep ? 0 : ty;
+      if (ballLive) {
+        // eyes on the ball
+        lx = clamp(ball.position.x * 0.62, -1, 1);
+        ly = clamp((HEAD_POS[1] - ball.position.y) * 0.9, -1, 1);
+      }
+      lookX = damp(lookX, lx, ballLive ? 14 : 7, dt);
+      lookY = damp(lookY, ly, ballLive ? 14 : 7, dt);
+
+      // ---- torso ----
+      if (!reduceMotion) breath += dt * (2.2 - 0.9 * sleepy - 0.5 * sleep);
+      bodyMat.uniforms.uBreath.value = Math.sin(breath) * (0.01 + 0.008 * sleepy + 0.01 * sleep) + 0.03 * yawn;
+      const swat = bump((ballT - TOSS + 170) / 420);
+      const wind = bump((ballT - TOSS + 430) / 330);
+      lean.x = damp(lean.x, lookY * 0.1 + 0.05 * sleep - 0.12 * yawn - 0.08 * ah + 0.14 * choo, 6, dt);
+      lean.y = damp(lean.y, -lookX * 0.1 + 0.07 * beckon + 0.12 * wind - 0.14 * swat + Math.sin(breath * 1.6) * 0.05 * rub, 8, dt);
+
+      // ---- arms ----
+      const bt = t * 7.6; // beckoning rhythm
+      for (const arm of arms) {
+        const right = arm.s > 0;
+        const g = arm.target.copy(arm.rest);
+        let pawX = 0, pawZ = 0;
+        arm.pole.set(arm.s * 0.4, -0.1, -1);
+        if (right) {
+          // beckon: paw up beside the cheek, folding down again and again
+          const fold = 0.5 - 0.5 * Math.cos(bt);
+          tmp.set(0.62, 0.93 - 0.05 * fold, 0.56 + 0.04 * fold);
+          g.lerp(tmp, smoothstep(0, 1, beckon));
+          pawX = beckon * lerp(-1.9, -0.35, fold);
+          // batting the ball: draw back, then swipe through where it arrives
+          if (ballT > TOSS - 450 && ballT < TOSS + 420) {
+            const up = smoothstep(TOSS - 450, TOSS - 190, ballT) * (1 - smoothstep(TOSS + 130, TOSS + 420, ballT));
+            const through = smoothstep(TOSS - 130, TOSS + 20, ballT);
+            tmp.set(lerp(0.36, 0.66, through), lerp(0.98, 0.62, through), lerp(0.5, 0.64, through));
+            g.lerp(tmp, up);
+            pawX = lerp(pawX, lerp(-2.1, -1.0, through), up);
+            pawZ = up * lerp(0, 0.5, through);
+          }
+          if (g.y > 0.3) arm.pole.set(1, -0.9, -0.3);
+        }
+        // kneading while it's petted, one paw then the other; a stretch when
+        // it yawns; paws tucked in a little asleep
+        const knead = Math.max(0, Math.sin(breath * 2.3 + (right ? Math.PI : 0))) * rub * (1 - beckon);
+        g.y += knead * 0.085;
+        pawX -= knead * 0.35;
+        g.z += 0.05 * yawn - 0.03 * sleep;
+        ea.set(pawX, 0, pawZ);
+        arm.paw.setFromEuler(ea);
+        poseArm(arm);
+      }
 
       // ---- head ----
-      const lk = reduceMotion ? 40 : 7;
-      lookX = damp(lookX, asleep ? 0 : tx, lk, dt);
-      lookY = damp(lookY, asleep ? 0 : ty, lk, dt);
-      head.position.set(HEAD_POS[0], HEAD_POS[1] + Math.sin(breathPhase - 0.6) * 0.01 - 0.04 * sleep + 0.03 * startle, HEAD_POS[2] + 0.03 * choo);
-      // head rub when petted: a slow side-to-side nuzzle
-      const nuzzle = Math.sin(breathPhase * 1.6) * 0.22 * rub;
-      const smugTilt = 0.1 * (1 - attentive) * (1 - happy) * Math.sign(glanceX || 1) * Math.min(1, Math.abs(glanceX) * 3);
-      // asleep: head drooped and tipped, with a slow nod
-      const nod = sleep * (0.28 + Math.sin(breathPhase * 0.5) * 0.04);
+      ride(head.position.set(HEAD_POS[0], HEAD_POS[1], HEAD_POS[2]));
+      head.position.y += Math.sin(breath - 0.6) * 0.008 - 0.04 * sleep + 0.03 * startle;
+      head.position.z += 0.03 * choo;
+      const nuzzle = Math.sin(breath * 1.6) * 0.2 * rub;
+      const smug = 0.1 * (1 - attentive) * (1 - happy) * Math.sign(glanceX || 1) * Math.min(1, Math.abs(glanceX) * 3);
+      const nod = sleep * (0.28 + Math.sin(breath * 0.5) * 0.04);
       head.rotation.set(
-        lookY * 0.3 + sleepy * 0.12 * (1 - sleep) - 0.08 * rub + nod - 0.32 * yawn - 0.25 * ah + 0.42 * choo - 0.18 * meowOpen,
+        lookY * 0.3 + sleepy * 0.12 * (1 - sleep) - 0.08 * rub + nod - 0.32 * yawn - 0.25 * ah + 0.42 * choo - 0.18 * meowing,
         lookX * 0.55 + 0.25 * shake,
-        -lookX * 0.1 + sleepy * 0.08 + 0.12 * sleep + nuzzle + smugTilt
+        -lookX * 0.1 + sleepy * 0.08 + 0.12 * sleep + nuzzle + smug + 0.12 * beckon + lean.y * 0.4
       );
       eyeMat.uniforms.uPupil.value.set(clamp(lookX * 0.2 + glanceX, -0.45, 0.45), clamp(-lookY * 0.16 + glanceY, -0.4, 0.4));
 
       // ---- face ----
-      const isHappy = happy > 0.5 && sleep < 0.3 && open < 0.1;
-      headMat.uniforms.uBlush.value = Math.max(happy, rub) * (1 - sleep); // pink cheeks when affectionate
-      // sunglasses slide down onto the nose / back up off the head
-      const gu = clamp((now - shadesAt) / 450, 0, 1);
-      const gk = shadesOn ? 1 - Math.pow(1 - gu, 3) : 1 - gu * gu;
-      shades.visible = gk > 0.01;
-      shades.position.y = (1 - gk) * 0.6;
-      const bu = (now - blinkAt) / 170;
-      const blink = bu >= 0 && bu < 1 ? Math.sin(bu * Math.PI) : 0;
-      // slow blink: close over ~0.5s, hold, reopen
-      const su = (now - slowBlinkAt) / 1500;
-      const slow = su >= 0 && su < 1 ? Math.min(1, Math.sin(su * Math.PI) * 1.6) : 0;
+      const blink = bump((now - blinkAt) / 170);
+      const slow = Math.min(1, bump((now - slowBlinkAt) / 1500) * 1.6);
       // lid angle: -0.45 smug half-lid, -0.95 attentive, -1.35 wide, 1.57 shut
       let lid = lerp(-0.45, -0.95, attentive);
       lid = lerp(lid, -1.35, excited);
@@ -1284,66 +1928,114 @@
       lid = lerp(lid, 1.2, slow);
       lid = lerp(lid, 1.55, Math.max(sleep, yawn, ah * 0.8, choo));
       lid = lerp(lid, 1.57, blink);
-      const pupil = 0.5 + 0.22 * excited + 0.06 * attentive - 0.1 * sleepy + 0.2 * startle;
-      eyeMat.uniforms.uPupilW.value = pupil;
-      eyeMat.uniforms.uPupilH.value = pupil * 1.04;
+      eyeMat.uniforms.uLidShade.value = clamp(1.15 + lid, 0.12, 1);
+      eyeMat.uniforms.uPupilR.value = 0.5 + 0.24 * excited + 0.06 * attentive - 0.1 * sleepy + 0.2 * startle;
+      const gu = clamp((now - shadesAt) / 450, 0, 1);
+      const gk = shadesOn ? 1 - Math.pow(1 - gu, 3) : 1 - gu * gu;
+      shades.visible = gk > 0.01;
+      shades.position.y = (1 - gk) * 0.7;
+      const smiling = happy > 0.5 && sleep < 0.3 && open < 0.1;
       for (let i = 0; i < 2; i++) {
-        eyeGroups[i].visible = !isHappy && gk < 0.5; // behind the sunglasses: hidden (they bulge past the lenses side-on)
-        happyEyes[i].visible = isHappy && gk < 0.5;
+        eyes[i].visible = !smiling && gk < 0.5;
+        happyEyes[i].visible = smiling && gk < 0.5;
         lids[i].rotation.x = lid;
-      }
-      for (let i = 0; i < 2; i++) {
+        shutLines[i].visible = lid > 1.1;
         const s = i === 0 ? -1 : 1;
         const tw = (now - twitchAt[i]) / 380;
         const flick = tw >= 0 && tw < 1 ? Math.sin(tw * Math.PI * 2) * (1 - tw) * 0.5 : 0;
-        const rotZ = -s * (0.22 * happy + 0.12 * sleepy + 0.12 * sleep + 0.3 * yawn - 0.08 * excited - 0.15 * startle + flick * 0.6 + 0.4 * choo);
-        const rotX = -flick * 0.5 - 0.15 * happy + 0.1 * excited - 0.35 * yawn + 0.2 * startle - 0.3 * choo + 0.15 * meowOpen;
-        headMat.uniforms[i === 0 ? "uEarL" : "uEarR"].value.set(rotX, rotZ);
+        headMat.uniforms[i ? "uEarR" : "uEarL"].value.set(
+          -flick * 0.5 - 0.15 * happy + 0.1 * excited - 0.35 * yawn + 0.2 * startle - 0.3 * choo + 0.15 * meowing,
+          -s * (0.22 * happy + 0.12 * sleepy + 0.12 * sleep + 0.3 * yawn - 0.08 * excited - 0.15 * startle + flick * 0.6 + 0.4 * choo)
+        );
+        whiskers[i].rotation.set(0, s * (0.18 * excited - 0.12 * happy), s * (0.12 * excited - 0.08 * sleep + 0.05 * Math.sin(breath)));
       }
+      headMat.uniforms.uBlush.value = Math.max(happy, rub) * (1 - sleep);
 
       // ---- tail ----
-      // The sway phase is accumulated (not sin(t * speed)) so a change of
-      // speed never makes the tail snap.
-      const w = (1.3 + happy * 2.2 + excited * 0.8) * (1 - 0.5 * sleepy) * (1 - 0.8 * sleep);
-      if (!reduceMotion) tailPhase += dt * w;
-      const ph = tailPhase;
-      const amp = 1 + happy * 0.7;
-      for (let i = 0; i <= 4; i++) tailPts[i].set(TAIL_REST[i][0], TAIL_REST[i][1], TAIL_REST[i][2]);
-      tailPts[3].x += Math.sin(ph) * 0.05 * amp;
-      tailPts[4].x += Math.sin(ph - 0.8) * 0.1 * amp;
-      tailPts[4].z += Math.sin(ph - 0.2) * 0.08 * amp;
-      tailPts[4].y += Math.max(0, Math.sin(ph * 0.5)) * 0.06 * amp; // the tip lifts and flicks
+      // The phase is accumulated, so changes of speed never make it snap.
+      if (!reduceMotion) tailPhase += dt * (1.3 + happy * 1.8 + excited * 0.9) * (1 - 0.5 * sleepy) * (1 - 0.8 * sleep);
+      const amp = 1 + happy * 0.6;
+      for (let i = 0; i < 5; i++) tailPts[i].set(TAIL_REST[i][0], TAIL_REST[i][1], TAIL_REST[i][2]);
+      tailPts[2].x += Math.sin(tailPhase + 0.5) * 0.02 * amp;
+      tailPts[3].x += Math.sin(tailPhase) * 0.05 * amp;
+      tailPts[4].x += Math.sin(tailPhase - 0.7) * 0.11 * amp;
+      tailPts[4].y += Math.sin(tailPhase - 1.5) * 0.03 * amp - 0.25 * sleep;
+      tailPts[3].y -= 0.12 * sleep;
       bendTail();
 
-      // ---- hop / purr ----
-      let y = 0, sq = 0;
+      // ---- arrival, hop, squash ----
+      let y = 0;
+      if (!entered) {
+        const u = (now - enterAt) / 520;
+        y = u < 1 ? 1.5 * (1 - u * u) : 0;
+        if (u >= 1) {
+          entered = true;
+          land(0.2);
+          greetAt = now + 650;
+          setTimeout(start, 700);
+        }
+      }
       if (hop >= 0) {
         hop += dt / 0.6;
-        if (hop >= 1) hop = -1;
-        else ({ y, sq } = hopPose(hop));
-      }
-      cat.position.y = y + 0.04 * startle * Math.sin(startle * Math.PI);
-      cat.position.z = 0.03 * choo;
-      sq += 0.06 * choo;
+        if (hop < 0.16) squash = 0.12 * bump(hop / 0.16);
+        else if (hop < 0.84) y = 0.34 * bump((hop - 0.16) / 0.68);
+        else {
+          hop = -1;
+          land(0.12);
+        }
+      } else squash = Math.max(0, squash - dt * 0.6);
+      const sq = squash * Math.cos((0.2 - squash) * 26) + 0.05 * choo - 0.09 * y;
+      moveLetters(dt);
+      cat.position.y = y + 0.05 * bump(1 - startle) * startle - perchDrop() - 0.02;
       cat.scale.set(1 + sq * 0.6, 1 - sq, 1 + sq * 0.6);
-      bell.rotation.z = Math.sin(t * 9) * (hop >= 0 ? 0.5 : 0.05 + 0.1 * happy);
+      shared.uSway.value.set(-lean.y * 1.2 + Math.sin(breath * 0.7) * 0.05, clamp(-(y - lastY) / Math.max(dt, 0.008) * 0.5, -1.2, 1.2), 0);
+      lastY = y;
+      ride(tmp.set(COLLAR[0], COLLAR[1], COLLAR[2]));
+      collar.position.copy(tmp);
+      collar.rotation.set(lean.x * 0.8, 0, lean.y * 0.8);
+      collar.scale.setScalar(1 + bodyMat.uniforms.uBreath.value * 1.2);
+      collar.userData.bell.rotation.z = Math.sin(t * 9) * (hop >= 0 || ballLive ? 0.4 : 0.03 + 0.08 * happy) - lean.y;
+      moveBall(now);
+      moveThread(Math.min(dt, 0.03));
 
-      const sh = Math.max(0.4, 1 - y * 0.9);
-      shadow.scale.set(sh, sh * 0.9, 1);
-      shadowMat.opacity = sh;
+      // ---- what shades the letters ----
+      const cy = cat.position.y;
+      spheres[0].set(0, cy + 0.42, 0.0, 0.5);
+      spheres[1].set(head.position.x, cy + head.position.y, head.position.z, 0.46);
+      arms.forEach((a, i) => spheres[2 + i].set(a.wrist.x, cy + a.wrist.y - 0.01, a.wrist.z + 0.04, 0.15));
+      spheres[4].set(-0.33, cy + 0.1, 0.24, 0.15);
+      spheres[5].set(0.33, cy + 0.1, 0.24, 0.15);
+      spheres[6].set(ball.position.x, ball.position.y, ball.position.z, ballR);
+    }
+    let lastY = 0;
+    function land(force) {
+      squash = force;
+      for (const L of letters) if (L.perch) L.v += force * 24;
     }
 
     // ---------- loop (paused off-screen / in a background tab) ----------
     let last = performance.now();
-    let raf = 0;
-    let onScreen = true;
-    let built = false; // nothing to draw until the smooth meshes exist
+    let raf = 0, onScreen = true, built = false;
+    let slowFor = 0, frames = 0;
     function frame(now) {
       raf = 0;
-      const dt = Math.min(0.05, (now - last) / 1000);
+      const gap = Math.max(0, now - last); // a frame can be stamped before start() ran
+      const dt = Math.min(0.05, gap / 1000);
       last = now;
       update(now, dt);
       renderer.render(scene, camera);
+      // Too slow for a while: thinner coat first, then fewer pixels.
+      if (++frames > 30 && gap < 250) {
+        slowFor = gap > 24 ? slowFor + 1 : Math.max(0, slowFor - 2);
+        if (slowFor > 45) {
+          slowFor = 0;
+          if (shells > 10) setShells(shells - 4);
+          else if (dpr > 1) {
+            dpr = Math.max(1, dpr - 0.25);
+            resize();
+          }
+        }
+      }
       if (onScreen && !document.hidden) raf = requestAnimationFrame(frame);
     }
     function start() {
@@ -1351,31 +2043,57 @@
       last = performance.now();
       raf = requestAnimationFrame(frame);
     }
-    if (window.IntersectionObserver) {
-      new IntersectionObserver((entries) => {
-        onScreen = entries[0].isIntersecting;
-        if (onScreen) start();
-      }).observe(canvas);
-    }
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) start();
-    });
+    new IntersectionObserver((entries) => {
+      onScreen = entries[0].isIntersecting;
+      if (onScreen) start();
+    }).observe(canvas);
+    document.addEventListener("visibilitychange", start);
 
-    // Build the smooth body and head between frames, then fade the cat in.
-    // The boxes must enclose every part, or it gets cut open.
-    runSliced(surfaceNet(THREE, bodySDF, [-0.72, -0.03, -0.66], [0.72, 1.02, 0.74], 0.022, null, bodyAO))
-      .then((geo) => {
-        bodyMesh.geometry = geo;
-        return runSliced(surfaceNet(THREE, headSDF, [-0.9, -0.45, -0.66], [0.9, 0.98, 0.7], 0.022, headExtras, headAO));
-      })
-      .then((geo) => {
-        headMesh.geometry = geo;
-        built = true;
-        update(performance.now(), 0);
-        renderer.render(scene, camera);
-        canvas.classList.add("ready");
-        start();
-      });
+    // ---------- build, then drop in ----------
+    (async () => {
+      const bodyGeo = await runSliced(surfaceNet(THREE, bodySDF, [-0.72, -0.05, -0.68], [0.72, 1.06, 0.68], 0.032, BODY_ATTRS, bodyCoat));
+      const headGeo = await runSliced(surfaceNet(THREE, headSDF, [-0.92, -0.48, -0.68], [0.92, 1.0, 0.72], 0.028, HEAD_ATTRS, headCoat));
+      const armGeo = await runSliced(surfaceNet(THREE, armSDF, [-0.2, -0.76, -0.2], [0.2, 0.24, 0.28], 0.026, ARM_ATTRS, armCoat));
+      if (document.fonts) await document.fonts.ready;
+      const glyphs = {};
+      for (const ch of opts.chars) {
+        if (!glyphs[ch]) {
+          const f = glyphField(ch, '700 SIZEpx "Space Grotesk", sans-serif');
+          await new Promise((r) => setTimeout(r));
+          // meshed about the middle of its advance, y from the baseline
+          const sdf = letterSDF(f), mid = f.width / 2;
+          glyphs[ch] = f.blank
+            ? new THREE.BufferGeometry()
+            : await runSliced(surfaceNet(THREE, (x, y, z) => sdf(x + mid, y, z), [-mid - 0.09, -0.3, -LETTER_D - 0.03], [mid + 0.09, 0.82, LETTER_D + 0.03], 0.0185, [["aUp", 1]], (x, y) => [y], 0.5));
+          glyphs[ch].instanceCount = 1;
+        }
+        const mesh = add(scene, glyphs[ch], letterMat);
+        mesh.frustumCulled = false;
+        letters.push({ mesh, x: 0, base: 0, q: 0, v: 0, lift: 0, lv: 0, tilt: 0, tv: 0, perch: false });
+      }
+      addFur(cat, bodyGeo, bodyMat);
+      addFur(head, headGeo, headMat);
+      for (const arm of arms) {
+        const g = new THREE.InstancedBufferGeometry();
+        g.index = armGeo.index;
+        for (const k in armGeo.attributes) g.setAttribute(k, armGeo.attributes[k]);
+        addFur(cat, g, arm.mat);
+      }
+      resize();
+      new ResizeObserver(resize).observe(poster);
+      built = true;
+      hit.hidden = false;
+      ballBtn.classList.add("ball-3d");
+      prevBall.copy(ballHome);
+      enterAt = lastActive = performance.now();
+      update(performance.now(), 0);
+      renderer.render(scene, camera);
+      canvas.classList.add("ready");
+      // cross-fade: the page's own letters and sun hand over to these
+      setTimeout(() => poster.classList.add("is-3d"), 260);
+      if (sky) sky.cv.classList.add("ready");
+      start();
+    })();
     return true;
   }
 

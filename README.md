@@ -5,34 +5,31 @@ links (Discord, TikTok Live, YouTube, business contact). Built from the "Portal 
 
 Plain HTML/CSS/JS -- no build step, no npm dependencies. Fonts come from Google Fonts.
 
-## The 3D cat
+## The poster and the cat
 
-The avatar is a black cat drawn with Three.js ([`cat3d.js`](./cat3d.js)). Three.js r149 is vendored at
-`vendor/three.min.js` -- the last release with a plain `<script>` build, which keeps the page working
-from disk and under the site's `script-src 'self'` CSP. `app.js` loads both after the links render.
-If WebGL isn't available or loading fails, the original SVG cat in `index.html` is used instead.
+On the left, the name is set huge and the cat sits in the dip between its tall letters, a low sun
+behind it; the links are on the right (stacked below on phones). `app.js` measures the letters and
+picks the lowest neighbouring pair as the perch ("sa" in "Esahp"), so another name works too.
 
-Character: a chubby black cat with a white muzzle and eyebrow spots, pink ears and nose, and big
-round yellow eyes -- a bit smug by default (half-lidded, side-eye glances), attentive when you move,
-clingy when petted (^ ^ eyes, blush, purr, head rubs) and it gives you slow blinks now and then.
+The scene -- letters, cat, sun -- ([`cat3d.js`](./cat3d.js)) is drawn with Three.js r149, vendored at `vendor/three.min.js` --
+the last release with a plain `<script>` build, which keeps the page working from disk and under the
+site's `script-src 'self'` CSP. It loads after the links render, then takes over from the page's own
+name and sun; without WebGL those stay, with the SVG cat from `index.html`.
 
-It sits in place. Body, legs, paws and neck are one smooth mesh (and the head another), built at
-load from signed distance fields so the legs flow into the body with no seams. It follows the
-pointer, blinks, twitches its ears, sways its tail, gets sleepy when left alone, purrs with ^ ^ eyes
-when petted and goes wide-eyed while a link is hovered. Click (or Enter): a happy hop with hearts.
+- **Shapes** are distance fields meshed at load, a slice at a time, so the page never stalls.
+- **Letters** are built from the page's font at load, so changing the name in `config.js` is enough.
+  They sit on springs: they give under the cat and bob when pointed at or clicked. The real `<h1>`
+  stays underneath, transparent, for screen readers and find-in-page.
+- **Light**: the sun warms whatever is near it, the cat shades the letters it sits on, and hovering a
+  card throws its brand colour onto the scene. The view shifts slightly with the pointer.
+- **Fur** is shells: each mesh drawn 22 times (14 on phones) and cut into strands. On slow machines
+  it drops shells, then resolution, by itself.
+- **Rig**: the torso bends, both arms are IK chains, head, ears, lids and tail move on their own.
 
-Actions: it yawns every 8-20 s (and once on getting drowsy); left alone ~25 s it falls asleep, head
-nodding, with "z"s floating up, and startles awake when the pointer moves; three quick clicks make
-it sneeze ("ฮัดชิ่ว!") and shake its head.
-
-Easter eggs: type `meow` (or `เหมียว`) anywhere on the page and it meows back; the Konami code
-(↑ ↑ ↓ ↓ ← → ← → B A) puts on its sunglasses for 20 s ("โหมดเท่ 😎", same code again takes them off);
-keep petting it for ~4 s and it bursts into hearts ("รักนะ ♥").
-
-On phones: stroke the cat with a finger to pet it (a touch that starts on the cat doesn't scroll
-the page), tap it to boop it. Taps anywhere make it look there, scrolling makes it glance down at
-the links, and both count as activity -- with the sleep timers doubled (drowsy ~30 s, asleep ~50 s)
-since there's no pointer moving around.
+What it does: watches the pointer, yawns, falls asleep and startles awake; pet it (mouse or finger)
+and it kneads; click for a hop, three quick clicks for a sneeze. The full stop after the name is its
+ball: click it and the cat bats it back. Hover the featured card and it beckons like a lucky cat.
+Easter eggs: type `meow` / `เหมียว`, the Konami code, or keep petting it.
 
 ## Edit the links
 

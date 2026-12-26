@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- The picture shown when the link is shared (og.jpg, 1200 x 630): the real
+     page's scene beside the list of channels. To redo it, see README. -->
+<html lang="th">
+<head>
+<meta charset="utf-8" />
+<base href="../" />
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="style.css" />
+<style>
+  html, body { width: 1200px; height: 630px; overflow: hidden; }
+  .wrap { height: 630px; min-height: 0; padding: 0 64px 0 36px; }
+  .page { max-width: none; grid-template-columns: 700px 1fr; gap: 40px; }
+  .poster { font-size: 212px; }
+  .side > .links, .side > footer { position: absolute; visibility: hidden; }
+  .og { display: flex; flex-direction: column; gap: 34px; align-items: flex-start; }
+  .og p { margin: 0; font-size: 54px; font-weight: 600; line-height: 1.3; text-wrap: balance; }
+  .og .icons { display: flex; gap: 16px; }
+  .og .icons .tile { width: 78px; height: 78px; border-radius: 22px; display: grid; place-items: center; }
+  .og .icons svg { width: 42px; height: 42px; }
+  .og b { font-family: "Space Grotesk", sans-serif; font-size: 34px; color: #1A0F06; background: var(--accent); border-radius: 999px; padding: 10px 28px 12px; box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.45); }
+</style>
+</head>
+<body>
+  <div class="wrap" id="wrap">
+    <div class="stars"></div><div class="stars"></div>
+    <div class="embers" id="embers"></div>
+    <main class="page">
+      <section class="stage">
+        <div class="poster" id="poster">
+          <div class="sun"></div>
+          <div class="word-row" id="word-row"><h1 class="word" id="name"></h1></div>
+          <div class="avatar" id="avatar"></div>
+          <div class="cat-hit" id="cat-hit" hidden></div>
+          <button type="button" class="ball" id="ball"></button>
+        </div>
+      </section>
+      <div class="side">
+        <div class="og"><p>ทุกช่องทาง<br />อยู่ที่นี่</p><div class="icons"></div><b>esahp.site</b></div>
+        <nav class="links" id="links"></nav>
+        <footer id="footer"></footer>
+      </div>
+    </main>
+  </div>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+  <script>
+    for (const t of document.querySelectorAll(".cd-small:not(.cd-copy) .tile")) {
+      const icon = t.cloneNode(true), look = getComputedStyle(t);
+      icon.style.cssText = `background:${look.background};color:${look.color}`;
+      document.querySelector(".og .icons").append(icon);
+    }
+    // the cat waves, looking just past the camera towards the links
+    setInterval(() => {
+      window.dispatchEvent(new PointerEvent("pointermove", { clientX: 372, clientY: 262 }));
+      document.querySelector(".cd-featured").dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    }, 200);
+  </script>
+</body>
+</html>

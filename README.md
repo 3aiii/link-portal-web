@@ -22,6 +22,9 @@ name and sun; without WebGL those stay, with the SVG cat from `index.html`.
   stays underneath, transparent, for screen readers and find-in-page.
 - **Light**: the sun warms whatever is near it, the cat shades the letters it sits on, and hovering a
   card throws its brand colour onto the scene. The view shifts slightly with the pointer.
+- **Time of day** follows the visitor's clock: rosy sunrise, pale gold day, orange sunset, and from
+  about 8 pm a moon with stars, when the cat gets sleepy sooner. The palettes are `SKIES` in `app.js`;
+  add `?hour=22` to the address to see any hour.
 - **Fur** is shells: each mesh drawn 22 times (14 on phones) and cut into strands. On slow machines
   it drops shells, then resolution, by itself.
 - **Rig**: the torso bends, both arms are IK chains, head, ears, lids and tail move on their own.
@@ -36,6 +39,17 @@ Easter eggs: type `meow` / `เหมียว`, the Konami code, or keep pettin
 Everything lives in [`config.js`](./config.js): name, accent colour, footer, and the `links` list
 (title, description, URL, icon, icon-tile colours). Replace each `url: "#"` with the real link. The
 entry with `featured: true` is the big card on top.
+
+## Link preview picture
+
+`og.jpg` is what Discord, LINE, Facebook and X show when the link is shared. After changing the name,
+accent or channels, retake it (needs Chrome and Node 22+), then bump `og.jpg?v=` in `index.html`:
+
+```powershell
+node scripts/og.js
+```
+
+The preview's title and description are the `og:` tags in `index.html`.
 
 ## Preview
 

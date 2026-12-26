@@ -12,7 +12,7 @@ const root = path.resolve(process.argv[2] || path.join(__dirname, ".."));
 const outDir = path.join(root, "dist");
 // cat3d.js and vendor/three.min.js aren't in index.html: app.js loads them on
 // demand, so listing them here is what checks they exist and get published.
-const SITE_FILES = ["index.html", "style.css", "app.js", "config.js", "cat3d.js", "vendor/three.min.js", "favicon.svg"];
+const SITE_FILES = ["index.html", "style.css", "app.js", "config.js", "cat3d.js", "vendor/three.min.js", "favicon.svg", "og.jpg"];
 
 const errors = [];
 const warnings = [];
@@ -37,7 +37,7 @@ if (!errors.length) {
   const html = read("index.html");
   for (const [, ref] of html.matchAll(/\s(?:src|href)="([^"]+)"/g)) {
     if (/^(https?:|mailto:|#|data:)/i.test(ref)) continue;
-    if (!fs.existsSync(path.join(root, ref))) errors.push(`index.html points at missing file: ${ref}`);
+    if (!fs.existsSync(path.join(root, ref.split(/[?#]/)[0]))) errors.push(`index.html points at missing file: ${ref}`);
   }
 
   // 4. config.js is well-formed.

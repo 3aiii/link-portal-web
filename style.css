@@ -10,6 +10,12 @@
   --card-border: #2E241A;
   --muted: #B8A794;
   --footer: #9C8B79;
+  /* time of day, set by app.js: the sun or moon's colours and its glow */
+  --sky-hot: 255, 198, 107;
+  --sky-mid: 255, 122, 26;
+  --sky-low: 201, 72, 15;
+  --sky-air: 255, 102, 26;
+  --night: 0;
   --cat-eye: #FFD23F; /* cat's irises (and its ^ ^ happy eyes) */
 }
 
@@ -42,8 +48,21 @@ a:hover { color: #FFB070; }
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(520px circle at var(--sx, -1000px) var(--sy, -1000px), rgba(255, 122, 26, 0.12), transparent 65%);
+  background: radial-gradient(520px circle at var(--sx, -1000px) var(--sy, -1000px), rgba(var(--sky-air), 0.12), transparent 65%);
 }
+
+/* Behind the moon; one of the two layers slowly dims and returns. */
+.stars {
+  position: absolute;
+  inset: 0 0 auto;
+  height: min(100%, 760px);
+  pointer-events: none;
+  opacity: calc(var(--night) * 0.75);
+  -webkit-mask-image: linear-gradient(180deg, #000 45%, transparent);
+  mask-image: linear-gradient(180deg, #000 45%, transparent);
+}
+.stars + .stars { animation: twinkle 7s ease-in-out infinite alternate; }
+@keyframes twinkle { to { opacity: calc(var(--night) * 0.2); } }
 
 .embers { position: absolute; inset: 0; pointer-events: none; }
 .ember {
@@ -86,7 +105,7 @@ a:hover { color: #FFB070; }
   height: 1.86em;
   margin: -0.93em 0 0 -0.93em;
   border-radius: 50%;
-  background: linear-gradient(180deg, var(--ember-alt) 0%, var(--accent) 48%, #C9480F 82%);
+  background: linear-gradient(180deg, rgb(var(--sky-hot)) 0%, rgb(var(--sky-mid)) 48%, rgb(var(--sky-low)) 82%);
   -webkit-mask-image: linear-gradient(180deg, #000 46%, transparent 88%);
   mask-image: linear-gradient(180deg, #000 46%, transparent 88%);
   animation: sunrise 1.5s cubic-bezier(0.16, 0.9, 0.2, 1) both;
@@ -100,7 +119,7 @@ a:hover { color: #FFB070; }
   width: 4.4em;
   height: 4.4em;
   margin: -2.2em 0 0 -2.2em;
-  background: radial-gradient(circle, rgba(255, 122, 26, 0.2) 18%, rgba(255, 122, 26, 0.07) 42%, transparent 66%);
+  background: radial-gradient(circle, rgba(var(--sky-air), 0.22) 18%, rgba(var(--sky-air), 0.08) 42%, transparent 66%);
   pointer-events: none;
 }
 @keyframes sunrise {
@@ -404,13 +423,13 @@ a:hover { color: #FFB070; }
 
 /* The sun is off to the left: cards pick up a little of it on that side. */
 .cd-small {
-  background: linear-gradient(105deg, rgba(255, 140, 60, 0.1), rgba(255, 140, 60, 0.02) 38%, transparent 60%), var(--card);
+  background: linear-gradient(105deg, rgba(var(--sky-mid), 0.1), rgba(var(--sky-mid), 0.02) 38%, transparent 60%), var(--card);
   border-color: #3A2A1C var(--card-border) var(--card-border) #46301E;
   box-shadow: inset 0 1px 0 rgba(255, 220, 180, 0.05);
 }
 .cd-featured { background: radial-gradient(120% 160% at 0% 0%, rgba(255, 226, 170, 0.5), transparent 46%), linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%); }
 @media (max-width: 920px) {
-  .cd-small { background: linear-gradient(180deg, rgba(255, 140, 60, 0.07), transparent 55%), var(--card); border-color: #46301E var(--card-border) var(--card-border); }
+  .cd-small { background: linear-gradient(180deg, rgba(var(--sky-mid), 0.07), transparent 55%), var(--card); border-color: #46301E var(--card-border) var(--card-border); }
 }
 @media (hover: hover) and (pointer: fine) {
   .cd-small:not(.cd-soon):not(:active):hover { box-shadow: 6px 6px 0 var(--brand, var(--accent)); }
@@ -491,7 +510,7 @@ footer {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .in, .sun, .word .ch, .ember, .cat, .cat *, .avatar-face, .heart-pop, .cat-bubble, .cd-featured .heart, .cd > .mark { animation: none !important; }
+  .in, .sun, .stars, .word .ch, .ember, .cat, .cat *, .avatar-face, .heart-pop, .cat-bubble, .cd-featured .heart, .cd > .mark { animation: none !important; }
   .cat .head, .cat .pupil { transition: none; }
   .ember { display: none; }
   .cd:hover { transform: none; }

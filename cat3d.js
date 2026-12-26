@@ -238,7 +238,7 @@
       c += vec3(1.0, 0.78, 0.6) * pow(wrap, 5.0) * 0.1 * h * rimK;
       // the card's own colour, washing over the side that faces it
       float cd = max(dot(n, uCardDir) * 0.75 + 0.25, 0.0);
-      c += uCard * cd * cd * (0.05 + 0.4 * h + 0.5 * rim) * mix(0.3, 1.0, ao) * (0.6 + base * 1.4);
+      c += uCard * cd * cd * (0.05 + 0.4 * h + 0.5 * rim) * mix(0.3, 1.0, ao) * (0.66 - base * 0.3); // white fur is bright enough already
       gl_FragColor = vec4(c, 1.0);
     }`;
 
@@ -411,10 +411,17 @@
     uniform vec3 uHot;
     uniform vec3 uMid;
     uniform vec3 uLow;
+    uniform float uNight; // 0 sun, 1 moon
     varying vec2 vUv2;
     ${NOISE}
     float fbm(vec3 p) {
       return noise(p) * 0.55 + noise(p * 2.1 + 3.0) * 0.3 + noise(p * 4.3 + 9.0) * 0.15;
+    }
+    float crater(vec2 p, vec2 at, float size) {
+      vec2 q = (p - at) / size;
+      float d = length(q);
+      float wall = smoothstep(0.55, 0.95, d) * (1.0 - smoothstep(0.95, 1.3, d));
+      return wall * dot(q / max(d, 0.001), vec2(0.7, -0.7)) * 0.16 - (1.0 - smoothstep(0.6, 1.0, d)) * 0.07;
     }
     void main() {
       vec2 p = vUv2 * 1.08;
@@ -425,9 +432,21 @@
       c = mix(c, uHot, smoothstep(0.5, 1.02, t));
       c += uHot * pow(r, 7.0) * 0.16 * smoothstep(-0.2, 0.8, p.y);
       c *= 0.97 + 0.06 * fbm(vec3(p * 3.5, uTime * 0.03));
+      // the moon: soft-edged seas and a few shallow craters lit from the left
+      vec2 w = p + (vec2(noise(vec3(p * 3.1, 1.0)), noise(vec3(p * 3.1, 8.0))) - 0.5) * 0.28;
+      float seas = 0.0;
+      seas = max(seas, 1.0 - smoothstep(0.55, 1.15, length((w - vec2(-0.42, 0.44)) / vec2(0.36, 0.26))));
+      seas = max(seas, 1.0 - smoothstep(0.55, 1.15, length((w - vec2(0.16, 0.62)) / vec2(0.24, 0.17))));
+      seas = max(seas, 1.0 - smoothstep(0.55, 1.15, length((w - vec2(-0.72, 0.02)) / vec2(0.2, 0.3))));
+      seas = max(seas, 1.0 - smoothstep(0.55, 1.15, length((w - vec2(0.7, 0.22)) / vec2(0.2, 0.28))));
+      vec3 m = min(c * 1.12, 1.0) * (1.0 - seas * vec3(0.12, 0.14, 0.17));
+      m *= 1.0 + crater(p, vec2(0.52, 0.6), 0.11) + crater(p, vec2(-0.1, 0.83), 0.07) + crater(p, vec2(-0.66, 0.5), 0.06)
+        + crater(p, vec2(0.82, -0.08), 0.09) + crater(p, vec2(-0.87, -0.2), 0.07) + crater(p, vec2(0.36, 0.84), 0.045) + crater(p, vec2(0.7, 0.42), 0.04);
+      m *= 1.0 - 0.22 * pow(min(r, 1.0), 5.0);
+      c = mix(c, m, uNight);
       float band = fbm(vec3(p.x * 1.25 + uTime * 0.018, p.y * 8.5, uTime * 0.012));
       float low = smoothstep(0.42, -0.55, p.y);
-      a *= 1.0 - smoothstep(0.62 - low * 0.32, 0.78 - low * 0.2, band) * smoothstep(0.55, 0.0, p.y) * 0.9;
+      a *= 1.0 - smoothstep(0.62 - low * 0.32, 0.78 - low * 0.2, band) * smoothstep(0.55, 0.0, p.y) * mix(0.9, 0.55, uNight);
       a *= smoothstep(-0.98, -0.12, p.y + (band - 0.5) * 0.35);
       gl_FragColor = vec4(c, a * uUp);
     }`;
@@ -440,6 +459,7 @@
     uniform vec3 uSun; // px, px, radius
     uniform float uTime;
     uniform float uUp;
+    uniform vec3 uAir;
     ${NOISE}
     void main() {
       vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
@@ -451,7 +471,7 @@
       glow *= mix(1.0, 0.45 + shafts * 2.3, smoothstep(0.7, 2.4, d));
       float haze = noise(vec3(q.x * 0.55 + uTime * 0.02, q.y * 2.6, uTime * 0.015)) * 0.65 + noise(vec3(q.x * 1.3 - uTime * 0.015, q.y * 6.0, 3.0)) * 0.35;
       glow += smoothstep(0.42, 0.85, haze) * exp(-abs(q.y - 0.55) * 1.1) * exp(-d * 0.33) * 0.2;
-      vec3 c = vec3(0.0784, 0.0627, 0.047) + vec3(1.0, 0.4, 0.1) * glow * 0.62 * uUp + vec3(0.5, 0.1, 0.16) * exp(-d * 0.55) * 0.08 * uUp;
+      vec3 c = vec3(0.0784, 0.0627, 0.047) + uAir * glow * 0.62 * uUp + vec3(0.5, 0.1, 0.16) * exp(-d * 0.55) * 0.08 * uUp;
       c = mix(vec3(0.0784, 0.0627, 0.047), c, smoothstep(1.0, 0.72, px.y / uRes.y));
       gl_FragColor = vec4(c, 1.0);
     }`;
@@ -924,8 +944,8 @@
       uSway: { value: new V3() },
       uFur: { value: 0.054 },
       uBase: { value: new THREE.Color("#151113") },
-      uRim: { value: accent.clone().lerp(new THREE.Color("#FFC27A"), 0.25) },
-      uRim2: { value: new THREE.Color("#5A4A8C") },
+      uRim: { value: new THREE.Color() }, // set by the time of day, as is uRim2
+      uRim2: { value: new THREE.Color() },
       uLight: { value: light },
       uCard: { value: new THREE.Color(0, 0, 0) },
       uCardDir: { value: new V3(0.9, 0, 0.45).normalize() },
@@ -982,9 +1002,8 @@
     // ---- sun ----
     const SUN_Z = -2.6;
     const sunAt = new V3();
-    const warm = (k, l) => accent.clone().offsetHSL(k, 0, l);
     const sunMat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 }, uUp: { value: 0 }, uPx: { value: 0.005 }, uHot: { value: new THREE.Color("#FFC66B") }, uMid: { value: warm(0, 0) }, uLow: { value: warm(-0.03, -0.12) } },
+      uniforms: { uTime: { value: 0 }, uUp: { value: 0 }, uPx: { value: 0.005 }, uHot: { value: new THREE.Color() }, uMid: { value: new THREE.Color() }, uLow: { value: new THREE.Color() }, uNight: { value: 0 } },
       vertexShader: QUAD_VERT,
       fragmentShader: SUN_FRAG,
       // blended, but drawn first with the solid things ("transparent" ones go last)
@@ -1021,7 +1040,7 @@
       gl.bindAttribLocation(prog, 0, "p");
       gl.vertexAttribPointer(gl.getAttribLocation(prog, "p"), 2, gl.FLOAT, false, 0, 0);
       const u = (n) => gl.getUniformLocation(prog, n);
-      return { cv, gl, uRes: u("uRes"), uSun: u("uSun"), uTime: u("uTime"), uUp: u("uUp"), sun: [0, 0, 1], frame: 0 };
+      return { cv, gl, uRes: u("uRes"), uSun: u("uSun"), uTime: u("uTime"), uUp: u("uUp"), uAir: u("uAir"), sun: [0, 0, 1], frame: 0 };
     })();
     if (sky) backdrop.prepend(sky.cv);
     function sizeSky(l) {
@@ -1042,7 +1061,25 @@
       g.uniform3f(sky.uSun, sky.sun[0] + slide.x * k * view.unit * 0.3 * 0.7, sky.sun[1] - slide.y * k * view.unit * 0.3 * 0.7, sky.sun[2]);
       g.uniform1f(sky.uTime, t);
       g.uniform1f(sky.uUp, up);
+      g.uniform3fv(sky.uAir, opts.sky.air);
       g.drawArrays(g.TRIANGLES, 0, 3);
+    }
+
+    // ---- time of day ---- (app.js keeps opts.sky up to date)
+    let night = 0, skyVersion = 0;
+    function applySky() {
+      const s = opts.sky;
+      if (s.version === skyVersion) return;
+      skyVersion = s.version;
+      night = s.night[0];
+      const u = sunMat.uniforms;
+      u.uHot.value.fromArray(s.hot);
+      u.uMid.value.fromArray(s.mid);
+      u.uLow.value.fromArray(s.low);
+      u.uNight.value = night;
+      shared.uRim.value.fromArray(s.rim);
+      shared.uRim2.value.fromArray(s.rim2);
+      letterShared.uBase.value.fromArray(s.key);
     }
 
     // ---- letters ----
@@ -1050,8 +1087,8 @@
     const spheres = Array.from({ length: SPHERES }, () => new THREE.Vector4(0, -50, 0, 0.1));
     const letterShared = {
       uS: { value: spheres },
-      uBase: { value: new THREE.Color("#FFF1DF") },
-      uRim: { value: accent.clone().lerp(new THREE.Color("#FFB060"), 0.2) },
+      uBase: { value: new THREE.Color() },
+      uRim: shared.uRim,
       uLight: { value: light },
       uSun: { value: new V3() },
       uSunUp: { value: 0 },
@@ -1552,7 +1589,12 @@
     }
 
     // ---------- input ----------
+    // Until the cat is built and laid out there's no head to measure from (the
+    // projection divides by zero, and a NaN here would never leave the pose):
+    // remember where the pointer went and look there once it's up.
+    let pending = null;
     function lookAtPoint(cx, cy) {
+      if (!built) return void (pending = [cx, cy]);
       wake(performance.now());
       const r = poster.getBoundingClientRect();
       const h = findHead();
@@ -1675,6 +1717,7 @@
           // its brand colour, from where it is on the page
           const brand = wantBeckon ? opts.accent : getComputedStyle(card).getPropertyValue("--brand").trim();
           cardCol.set(brand || opts.accent);
+          if (!built) return card;
           const r = card.getBoundingClientRect(), p = poster.getBoundingClientRect(), h = findHead();
           cardDir.set(r.left + r.width / 2 - p.left - h.x, -(r.top + r.height / 2 - p.top - h.y), 0).normalize();
           cardDir.z = 0.5;
@@ -1761,7 +1804,10 @@
     // ---------- animation ----------
     const qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), ea = new THREE.Euler();
     function update(now, dt) {
+      applySky();
+      // By night it tires twice as fast.
       const idle = now - lastActive;
+      const drowsyMs = DROWSY_MS * (1 - 0.5 * night), sleepMs = SLEEP_MS * (1 - 0.5 * night);
       const ballT = now - play.at;
       const ballLive = ballT < TOSS + BACK + 300;
       const t = (now - t0) / 1000;
@@ -1791,9 +1837,9 @@
         if (idle < 1500) gx = gy = 0;
         if (now > nextSlowBlink && !hovering) [slowBlinkAt, nextSlowBlink] = [now, now + rand(8000, 16000)];
         const busy = now - yawnAt < YAWN_MS || now - sneezeAt < SNEEZE_MS || hop >= 0 || hovering || ballLive || wantBeckon || !entered;
-        if (!asleep && !busy && (now > nextYawn || (idle > DROWSY_MS && idle - dt * 1000 <= DROWSY_MS))) [yawnAt, nextYawn] = [now, now + rand(14000, 28000)];
-        if (!asleep && idle > SLEEP_MS && !wantExcited && !busy) asleep = true;
-        else if (asleep && idle < SLEEP_MS) [asleep, wokeAt] = [false, now];
+        if (!asleep && !busy && (now > nextYawn || (idle > drowsyMs && idle - dt * 1000 <= drowsyMs))) [yawnAt, nextYawn] = [now, now + rand(14000, 28000)];
+        if (!asleep && idle > sleepMs && !wantExcited && !busy) asleep = true;
+        else if (asleep && idle < sleepMs) [asleep, wokeAt] = [false, now];
         if (asleep && sleep > 0.8 && now > nextZ) {
           bubble("z", "cat-bubble cat-z", 0.4 * view.unit + rand(-6, 6), 2600);
           nextZ = now + 1300;
@@ -1819,7 +1865,8 @@
       if (canHover && !touch && hovering && !mouseOver && now - lastHitAt >= HOVER_GRACE) hovering = false;
       happy = damp(happy, hovering || now < happyUntil ? 1 : 0, 10, dt);
       excited = damp(excited, wantExcited || ballLive ? 1 : 0, 10, dt);
-      sleepy = damp(sleepy, !reduceMotion && idle > DROWSY_MS && !wantExcited ? 1 : 0, idle > DROWSY_MS ? 0.6 : 6, dt);
+      const tired = idle > drowsyMs ? 1 : idle > 2500 ? 0.4 * night : 0;
+      sleepy = damp(sleepy, reduceMotion || wantExcited ? 0 : tired, tired ? 0.6 : 6, dt);
       sleep = damp(sleep, asleep ? 1 : 0, asleep ? 1.2 : 10, dt);
       purr = Math.max(0, purr - dt * 0.5);
       attentive = damp(attentive, idle < 1500 || wantExcited || ballLive ? 1 : 0, idle < 1500 ? 6 : 1.5, dt);
@@ -1911,10 +1958,15 @@
       const smug = 0.1 * (1 - attentive) * (1 - happy) * Math.sign(glanceX || 1) * Math.min(1, Math.abs(glanceX) * 3);
       const nod = sleep * (0.28 + Math.sin(breath * 0.5) * 0.04);
       head.rotation.set(
-        lookY * 0.3 + sleepy * 0.12 * (1 - sleep) - 0.08 * rub + nod - 0.32 * yawn - 0.25 * ah + 0.42 * choo - 0.18 * meowing,
+        lookY * (lookY > 0 ? 0.24 : 0.3) + sleepy * 0.12 * (1 - sleep) - 0.08 * rub + nod - 0.32 * yawn - 0.25 * ah + 0.42 * choo - 0.18 * meowing,
         lookX * 0.55 + 0.25 * shake,
         -lookX * 0.1 + sleepy * 0.08 + 0.12 * sleep + nuzzle + smug + 0.12 * beckon + lean.y * 0.4
       );
+      // Looking down, the head reaches out over the chest instead of turning on
+      // the spot, which would push the chin through the neck and collar.
+      const bow = Math.sin(clamp(head.rotation.x, 0, 0.6));
+      head.position.y += 0.26 * bow;
+      head.position.z += 0.24 * bow;
       eyeMat.uniforms.uPupil.value.set(clamp(lookX * 0.2 + glanceX, -0.45, 0.45), clamp(-lookY * 0.16 + glanceY, -0.4, 0.4));
 
       // ---- face ----
@@ -1992,7 +2044,7 @@
       lastY = y;
       ride(tmp.set(COLLAR[0], COLLAR[1], COLLAR[2]));
       collar.position.copy(tmp);
-      collar.rotation.set(lean.x * 0.8, 0, lean.y * 0.8);
+      collar.rotation.set(lean.x * 0.8 + 0.22 * bow, 0, lean.y * 0.8);
       collar.scale.setScalar(1 + bodyMat.uniforms.uBreath.value * 1.2);
       collar.userData.bell.rotation.z = Math.sin(t * 9) * (hop >= 0 || ballLive ? 0.4 : 0.03 + 0.08 * happy) - lean.y;
       moveBall(now);
@@ -2088,12 +2140,23 @@
       enterAt = lastActive = performance.now();
       update(performance.now(), 0);
       renderer.render(scene, camera);
+      if (pending) lookAtPoint(pending[0], pending[1]);
       canvas.classList.add("ready");
       // cross-fade: the page's own letters and sun hand over to these
-      setTimeout(() => poster.classList.add("is-3d"), 260);
+      setTimeout(() => built && poster.classList.add("is-3d"), 260);
       if (sky) sky.cv.classList.add("ready");
       start();
-    })();
+    })().catch((err) => {
+      // Give the page back its own name, sun and cat.
+      built = false;
+      cancelAnimationFrame(raf);
+      canvas.remove();
+      if (sky) sky.cv.remove();
+      hit.hidden = true;
+      ballBtn.classList.remove("ball-3d");
+      poster.classList.remove("is-3d");
+      opts.onFail(err);
+    });
     return true;
   }
 

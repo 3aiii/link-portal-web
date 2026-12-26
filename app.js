@@ -212,6 +212,47 @@
     document.title = config.name;
   }
 
+  // ---------- time of day ----------
+  // The sky follows the visitor's clock: a rosy sunrise, a pale gold day, the
+  // orange sunset, then a cream moon with a few stars. Colours are 0..1 RGB;
+  // the CSS sun uses them through custom properties, the 3D scene reads `sky`.
+  // Preview any hour with ?hour=22.5 in the address.
+  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const blend = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+  const warm = rgb(/^#[0-9a-f]{6}$/i.test(accent) ? accent : "#FF7A1A");
+  const SKIES = {
+    // hot, mid, low: the disc from top to bottom. rim, rim2: light round the
+    // edges, sun side and far side. air: glow around it. key: front light.
+    dawn: { hot: rgb("#FFE2B4"), mid: rgb("#FF9C7C"), low: rgb("#D45C78"), rim: rgb("#FF9F80"), rim2: rgb("#6A5AA0"), air: [0.95, 0.4, 0.34], key: rgb("#FFF0E6"), night: [0] },
+    day: { hot: rgb("#FFF7D8"), mid: rgb("#FFD673"), low: rgb("#FFA23C"), rim: rgb("#FFC67A"), rim2: rgb("#7A6A8C"), air: [0.95, 0.58, 0.2], key: rgb("#FFF6E8"), night: [0] },
+    dusk: { hot: rgb("#FFC66B"), mid: warm, low: blend(warm, [0.55, 0.06, 0], 0.4), rim: blend(warm, rgb("#FFB86C"), 0.22), rim2: rgb("#5A4A8C"), air: [1, 0.4, 0.1], key: rgb("#FFF1DF"), night: [0] },
+    night: { hot: rgb("#FFFAEA"), mid: rgb("#FFEBC8"), low: rgb("#E3B78C"), rim: rgb("#EBC49A"), rim2: rgb("#4C568F"), air: [0.62, 0.42, 0.42], key: rgb("#DDD0CC"), night: [1] },
+  };
+  const HOURS = [[0, "night"], [4.8, "night"], [5.8, "dawn"], [7.5, "dawn"], [9.5, "day"], [15, "day"], [17, "dusk"], [19, "dusk"], [20, "night"], [24, "night"]];
+  const askedHour = parseFloat(new URLSearchParams(location.search).get("hour"));
+  const sky = {};
+  function setSky() {
+    const d = new Date();
+    const h = askedHour >= 0 && askedHour <= 24 ? askedHour : d.getHours() + d.getMinutes() / 60;
+    const i = Math.max(1, HOURS.findIndex(([at]) => at >= h));
+    const [[t0, a], [t1, b]] = [HOURS[i - 1], HOURS[i]];
+    for (const k in SKIES.dusk) sky[k] = blend(SKIES[a][k], SKIES[b][k], (h - t0) / (t1 - t0));
+    sky.version = (sky.version || 0) + 1;
+    const css = document.documentElement.style;
+    for (const k of ["hot", "mid", "low", "air"]) css.setProperty(`--sky-${k}`, sky[k].map((v) => Math.round(v * 255)).join(", "));
+    css.setProperty("--night", sky.night[0].toFixed(3));
+  }
+  setSky();
+  setInterval(setSky, 60000);
+
+  // Stars: two still layers of dots (they fade in at night, in CSS).
+  for (const layer of document.querySelectorAll(".stars")) {
+    layer.style.backgroundImage = Array.from({ length: 26 }, () => {
+      const size = 0.6 + Math.random() * 0.9;
+      return `radial-gradient(circle at ${(Math.random() * 100).toFixed(2)}% ${(Math.random() * 100).toFixed(2)}%, rgba(255, 240, 220, ${(0.35 + Math.random() * 0.6).toFixed(2)}) ${size.toFixed(1)}px, transparent ${(size + 0.7).toFixed(1)}px)`;
+    }).join(",");
+  }
+
   // ---------- poster ----------
   // The name is split into letters so the cat can sit in the dip: the pair of
   // neighbouring letters with the lowest tops (nearest the middle on a tie).
@@ -324,6 +365,12 @@
         document.body.appendChild(s);
       });
 
+    const fallBack = (err) => {
+      console.warn(err);
+      avatar.classList.remove("avatar-3d");
+      setupCat();
+    };
+
     avatar.classList.add("avatar-3d");
     loadScript("vendor/three.min.js")
       .then(() => loadScript("cat3d.js"))
@@ -340,14 +387,12 @@
             backdrop: document.getElementById("wrap"),
             chars,
             letters,
+            sky,
+            onFail: fallBack,
           });
         if (!ok) throw new Error("3D cat unavailable");
       })
-      .catch((err) => {
-        console.warn(err);
-        avatar.classList.remove("avatar-3d");
-        setupCat();
-      });
+      .catch(fallBack);
   }
 
   // ---------- cat ----------
